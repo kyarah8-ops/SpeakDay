@@ -8,6 +8,7 @@ import { DictionaryView } from "./components/DictionaryView";
 import { ProgressView } from "./components/ProgressView";
 import { OfflineIndicator } from "./components/OfflineIndicator";
 import { MobileAppModal, MobileModalTab } from "./components/MobileAppModal";
+import { DailyClassFocusView } from "./components/DailyClassFocusView";
 import { getDailySixMonthSession } from "./data/curriculum";
 import { getTodayKey, useProgress } from "./hooks/useProgress";
 import { usePWAInstall } from "./hooks/usePWAInstall";
@@ -19,6 +20,7 @@ const MOBILE_BANNER_DISMISSED_KEY = "speakday_mobile_banner_dismissed_v1";
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>("tutor");
+  const [isDailyClassOpen, setIsDailyClassOpen] = useState(false);
   const [pendingSectionId, setPendingSectionId] = useState<string | null>(null);
   const [mobileModalOpen, setMobileModalOpen] = useState(false);
   const [mobileModalTab, setMobileModalTab] = useState<MobileModalTab>("install");
@@ -61,9 +63,27 @@ export default function App() {
     [progress.activePlanMonth, todayKey]
   );
 
+  const todayLabel = useMemo(() => {
+    try {
+      return new Intl.DateTimeFormat("es-ES", {
+        day: "numeric",
+        month: "long",
+      }).format(new Date());
+    } catch {
+      return todayKey;
+    }
+  }, [todayKey]);
+
   const handleSelectTab = (tab: AppTab) => {
     stopActiveAudio();
+    setIsDailyClassOpen(false);
     setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleOpenTodayClass = () => {
+    stopActiveAudio();
+    setIsDailyClassOpen(true);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -101,12 +121,37 @@ export default function App() {
     }
   };
 
+  if (isDailyClassOpen) {
+    return (
+      <DailyClassFocusView
+        milestone={dailySession.milestone}
+        overallDay={dailySession.overallDay}
+        dayInMonth={dailySession.dayInMonth}
+        todayLabel={todayLabel}
+        phrases={dailySession.phrases}
+        listeningChallenge={dailySession.listeningChallenge}
+        practicedIds={progress.practicedPhraseIds}
+        scoresByPhraseId={progress.scoresByPhraseId}
+        dailyCompleted={progress.dailyChallengeCompletedDate === todayKey}
+        streakDays={progress.streakDays}
+        onPhraseEvaluated={(id, acc) => recordPhrasePractice(id, acc, 2)}
+        onDailyCompleted={(dayNum) => markDailyChallengeCompleted(dayNum)}
+        onTutorTurnComplete={recordTutorTurn}
+        onExit={() => {
+          stopActiveAudio();
+          setIsDailyClassOpen(false);
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
       <TopBar
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
-        onStartLiveClass={() => handleSelectTab("tutor")}
+        onStartLiveClass={handleOpenTodayClass}
       />
 
       <OfflineIndicator isOnline={isOnline} />
