@@ -7,6 +7,12 @@ import {
   SixMonthMilestone,
   SoundDrill,
 } from "../types/learning";
+import { EXTRA_PHRASES_BY_LESSON } from "./extraDailyPhrases";
+
+export const DAILY_SESSION_MINUTES = 30;
+export const DAILY_PHRASES_COUNT = 9;
+export const SECTION_TARGET_HOURS = 30;
+export const SECTION_TARGET_MINUTES = SECTION_TARGET_HOURS * 60;
 
 export const LEVEL_OVERVIEWS: LevelOverview[] = [
   {
@@ -43,7 +49,7 @@ export const SIX_MONTH_PLAN: SixMonthMilestone[] = [
     titleEs: "Mes 1 · Oído inicial y supervivencia diaria",
     listeningGoalEs: "Captar palabras clave en pedidos, precios y preguntas cortas sin traducir todo.",
     speakingGoalEs: "Pronunciar sonidos base (th, s inicial, vocales cortas) y pedir en cafeterías o tiendas.",
-    dailyMinutes: 15,
+    dailyMinutes: 30,
     sectionIds: ["a1-s1-coffee", "a1-s2-errands"],
     classOpeningEs:
       "Mes 1, semana inicial. Empezamos entrenando oído y pedidos cotidianos: ¿cómo pedirías en inglés un café con leche de avena para llevar?",
@@ -57,7 +63,7 @@ export const SIX_MONTH_PLAN: SixMonthMilestone[] = [
     titleEs: "Mes 2 · Desplazamientos y rutina laboral",
     listeningGoalEs: "Entender indicaciones de transporte, horarios y mensajes breves de trabajo.",
     speakingGoalEs: "Preguntar rutas, avisar retrasos con tacto y enlazar palabras sin pausas robóticas.",
-    dailyMinutes: 15,
+    dailyMinutes: 30,
     sectionIds: ["a2-s1-city", "a2-s2-office"],
     classOpeningEs:
       "Mes 2 de tu plan. Hoy practicamos autonomía en trabajo y ciudad: ¿cómo avisarías con naturalidad que vas 10 minutos tarde a una reunión?",
@@ -71,7 +77,7 @@ export const SIX_MONTH_PLAN: SixMonthMilestone[] = [
     titleEs: "Mes 3 · Pasado, planes y habla rápida real",
     listeningGoalEs: "Reconocer reducciones reales ('gonna', 'did you', '-ed') en relatos cotidianos.",
     speakingGoalEs: "Contar qué hiciste ayer o qué planeas el fin de semana en 3–4 frases seguidas.",
-    dailyMinutes: 15,
+    dailyMinutes: 30,
     sectionIds: ["a2-s3-stories"],
     classOpeningEs:
       "Mitad del camino: Mes 3. Aquí dejas las frases sueltas y empiezas a contar experiencias: cuéntame en inglés qué hiciste ayer por la tarde o qué planes tienes esta semana.",
@@ -85,7 +91,7 @@ export const SIX_MONTH_PLAN: SixMonthMilestone[] = [
     titleEs: "Mes 4 · Opinión propia, llamadas y gestiones",
     listeningGoalEs: "Comprender el 75% de llamadas de servicio, citas médicas y reuniones de equipo.",
     speakingGoalEs: "Reprogramar citas, aclarar errores en reservas y expresar desacuerdo educado.",
-    dailyMinutes: 20,
+    dailyMinutes: 30,
     sectionIds: ["b1-s1-meetings", "b1-s2-services"],
     classOpeningEs:
       "Mes 4, nivel B1. Ya puedes sostener gestiones reales: imagina que hubo un error en tu reserva de hotel; explícamelo en recepción.",
@@ -99,7 +105,7 @@ export const SIX_MONTH_PLAN: SixMonthMilestone[] = [
     titleEs: "Mes 5 · Comprensión fluida y lenguaje indirecto",
     listeningGoalEs: "Seguir conversaciones adultas a ritmo nativo captando matices y phrasal verbs.",
     speakingGoalEs: "Posponer decisiones con tacto y explicar motivos sin traducciones literales del español.",
-    dailyMinutes: 20,
+    dailyMinutes: 30,
     sectionIds: ["b2-s1-nuance"],
     classOpeningEs:
       "Mes 5: entramos en fluidez y matices. ¿Cómo dirías con tacto que prefieres esperar antes de confirmar hasta recibir respuesta del equipo?",
@@ -113,7 +119,7 @@ export const SIX_MONTH_PLAN: SixMonthMilestone[] = [
     titleEs: "Mes 6 · Conversación autónoma y negociación",
     listeningGoalEs: "Entender conversaciones cotidianas y profesionales sin apoyo visual.",
     speakingGoalEs: "Negociar plazos, resumir acuerdos y hablar con seguridad y entonación natural.",
-    dailyMinutes: 20,
+    dailyMinutes: 30,
     sectionIds: ["b2-s2-negotiation"],
     classOpeningEs:
       "Mes 6, recta final para hablar y entender con autonomía. Un cliente pide adelantar la entrega al jueves: pide margen de maniobra con diplomacia.",
@@ -122,7 +128,7 @@ export const SIX_MONTH_PLAN: SixMonthMilestone[] = [
   },
 ];
 
-export const LESSON_MODULES: LessonModule[] = [
+const BASE_LESSON_MODULES: LessonModule[] = [
   // ======================== LEVEL A1 (MES 1) ========================
   {
     id: "a1-s1-coffee",
@@ -1018,6 +1024,12 @@ export const LESSON_MODULES: LessonModule[] = [
   },
 ];
 
+export const LESSON_MODULES: LessonModule[] = BASE_LESSON_MODULES.map((mod) => ({
+  ...mod,
+  durationMin: DAILY_SESSION_MINUTES,
+  phrases: [...mod.phrases, ...(EXTRA_PHRASES_BY_LESSON[mod.id] ?? [])],
+}));
+
 export const ALL_PHRASES: PhraseItem[] = LESSON_MODULES.flatMap((m) => m.phrases);
 
 export function getDailySixMonthSession(
@@ -1025,6 +1037,7 @@ export function getDailySixMonthSession(
   dateKey: string
 ): {
   milestone: SixMonthMilestone;
+  activeSection: LessonModule;
   phrases: PhraseItem[];
   listeningChallenge: {
     phrase: PhraseItem;
@@ -1042,13 +1055,12 @@ export function getDailySixMonthSession(
       ? monthModules.flatMap((m) => m.phrases)
       : ALL_PHRASES;
 
-  // Supplement up to 3-4 daily phrases with adjacent phrases from same level if needed
   const levelPool = LESSON_MODULES.filter(
     (m) => m.level === milestone.level
   ).flatMap((m) => m.phrases);
 
   const combinedPool = Array.from(
-    new Map([...monthPool, ...levelPool].map((p) => [p.id, p])).values()
+    new Map([...monthPool, ...levelPool, ...ALL_PHRASES].map((p) => [p.id, p])).values()
   );
 
   let seed = 0;
@@ -1056,31 +1068,39 @@ export function getDailySixMonthSession(
     seed = (seed * 31 + dateKey.charCodeAt(i)) % 10000;
   }
 
-  const count = Math.min(3, combinedPool.length);
+  const dayOfMonth = Math.min(30, Math.max(1, new Date().getDate()));
+  const overallDay = (month - 1) * 30 + dayOfMonth;
+
+  const activeSection =
+    monthModules.length > 0
+      ? monthModules[(dayOfMonth - 1) % monthModules.length]
+      : LESSON_MODULES[0];
+
+  const count = Math.min(DAILY_PHRASES_COUNT, combinedPool.length);
   const phrases: PhraseItem[] = [];
+  const startPool = monthPool.length >= count ? monthPool : combinedPool;
   for (let i = 0; i < count; i++) {
-    phrases.push(combinedPool[(seed + i) % combinedPool.length]);
+    phrases.push(startPool[(seed + i) % startPool.length]);
   }
 
-  // Pick a listening comprehension phrase + 2 distractor Spanish meanings
   const listenPhrase = phrases[0] ?? ALL_PHRASES[0];
   const distractors = ALL_PHRASES.filter(
     (p) => p.id !== listenPhrase.id
   )
-    .slice(seed % Math.max(1, ALL_PHRASES.length - 3), (seed % Math.max(1, ALL_PHRASES.length - 3)) + 2)
+    .slice(
+      seed % Math.max(1, ALL_PHRASES.length - 3),
+      (seed % Math.max(1, ALL_PHRASES.length - 3)) + 2
+    )
     .map((p) => p.spanish);
 
   const rawOptions = [listenPhrase.spanish, ...distractors];
-  // Deterministic shuffle
   const optionsEs = [...rawOptions].sort(
     (a, b) => ((a.length + seed) % 7) - ((b.length + seed) % 7)
   );
 
-  const dayOfMonth = Math.min(30, Math.max(1, new Date().getDate()));
-  const overallDay = (month - 1) * 30 + dayOfMonth;
-
   return {
     milestone,
+    activeSection,
     phrases,
     listeningChallenge: {
       phrase: listenPhrase,

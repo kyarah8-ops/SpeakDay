@@ -14,8 +14,11 @@ import {
   XCircle,
 } from "lucide-react";
 import {
+  DAILY_SESSION_MINUTES,
   LESSON_MODULES,
   LEVEL_OVERVIEWS,
+  SECTION_TARGET_HOURS,
+  SECTION_TARGET_MINUTES,
   SIX_MONTH_PLAN,
 } from "../data/curriculum";
 import { MONTHLY_EXAMS } from "../data/dictionaryAndExams";
@@ -38,10 +41,15 @@ interface LessonsViewProps {
   monthlyExamResults: Record<number, MonthlyExamRecord>;
   practicedPhraseIds: string[];
   scoresByPhraseId: Record<string, number>;
+  sectionMinutesById: Record<string, number>;
   initialLessonId?: string | null;
   onSelectLevel: (level: CefrLevel) => void;
   onSelectMonth: (month: 1 | 2 | 3 | 4 | 5 | 6) => void;
-  onPhraseEvaluated: (phraseId: string, accuracy: number) => void;
+  onPhraseEvaluated: (
+    phraseId: string,
+    accuracy: number,
+    sectionId?: string
+  ) => void;
   onLessonCompleted: (lessonId: string) => void;
   onFinishMonthlyExam: (result: {
     month: 1 | 2 | 3 | 4 | 5 | 6;
@@ -61,6 +69,7 @@ export function LessonsView({
   monthlyExamResults,
   practicedPhraseIds,
   scoresByPhraseId,
+  sectionMinutesById,
   initialLessonId,
   onSelectLevel,
   onSelectMonth,
@@ -189,7 +198,7 @@ export function LessonsView({
           phoneticGuide: phrase.ipa,
         });
         setEvalResult(data);
-        onPhraseEvaluated(phrase.id, data.accuracy);
+        onPhraseEvaluated(phrase.id, data.accuracy, activeLesson.id);
       } catch (err: unknown) {
         setErrorMsg(
           err instanceof Error
@@ -223,12 +232,17 @@ export function LessonsView({
             <span>Volver a {activeLesson.level}</span>
           </button>
 
-          <div className="flex items-center gap-2 text-xs text-slate-500">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
             <span className="font-semibold text-slate-700">
               Nivel {activeLesson.level} · {activeLesson.sectionCode}
             </span>
             <span aria-hidden="true">·</span>
             <span>{activeLesson.titleEs}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono text-slate-700 tabular-nums">
+              {((sectionMinutesById[activeLesson.id] ?? 0) / 60).toFixed(1)} h /{" "}
+              {SECTION_TARGET_HOURS} h
+            </span>
             <span aria-hidden="true">·</span>
             <span className="font-mono text-slate-700 tabular-nums">
               Paso {stepIdx + 1} de {activeLesson.phrases.length}
@@ -535,7 +549,7 @@ export function LessonsView({
       <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs font-semibold text-slate-700">
-            Calendario de 6 meses (15–20 min diarios para entender y hablar inglés)
+            Calendario de 6 meses (30 min diarios · 30 h por sección para dominar inglés hablado)
           </p>
           <span className="text-xs text-slate-500">
             Haz clic en un mes para ver sus secciones
@@ -773,6 +787,47 @@ export function LessonsView({
                   <p className="text-sm text-slate-600 leading-relaxed">
                     {section.subtitleEs}
                   </p>
+
+                  {/* 30-hour section progress bar */}
+                  {(() => {
+                    const secMin = sectionMinutesById[section.id] ?? 0;
+                    const secHours = (secMin / 60).toFixed(1);
+                    const secPct = Math.min(
+                      100,
+                      Math.round((secMin / SECTION_TARGET_MINUTES) * 100)
+                    );
+                    const sessionsLeft = Math.max(
+                      0,
+                      Math.ceil(
+                        (SECTION_TARGET_MINUTES - secMin) / DAILY_SESSION_MINUTES
+                      )
+                    );
+                    return (
+                      <div className="pt-2 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="text-slate-500 font-medium">
+                            Meta de sección
+                          </span>
+                          <span className="font-mono font-semibold text-slate-800 tabular-nums">
+                            {secHours} h / {SECTION_TARGET_HOURS} h
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                          <div
+                            style={{ width: `${secPct}%` }}
+                            className={`h-full rounded-full transition-all ${
+                              secPct >= 100 ? "bg-[#059669]" : "bg-[#0284C7]"
+                            }`}
+                          />
+                        </div>
+                        <p className="text-[11px] font-mono text-slate-500 tabular-nums">
+                          {sessionsLeft === 0
+                            ? "30 horas completadas"
+                            : `${sessionsLeft} sesiones de 30 min restantes`}
+                        </p>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 

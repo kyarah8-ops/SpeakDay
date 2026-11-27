@@ -234,7 +234,7 @@ export interface ProgressState {
   masteredPhrasalIds: string[];
   savedDictionaryEntries: DictionaryEntry[];
   xp: number;
-  dailyGoalMinutes: 15 | 20 | 30;
+  dailyGoalMinutes: 15 | 20 | 30 | 45;
   preferredStudyTime: string;
   dailyChallengeCompletedDate: string | null;
   dailyPhrasalCountDate: string | null;
@@ -242,6 +242,7 @@ export interface ProgressState {
   dailyTutorTurnsDate: string | null;
   dailyTutorTurnsToday: number;
   scoresByPhraseId: Record<string, number>;
+  sectionMinutesById: Record<string, number>;
   weeklyMinutes: Record<string, number>;
   totalAttempts: number;
   tutorSessionsCount: number;

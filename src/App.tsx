@@ -47,6 +47,7 @@ export default function App() {
     setActivePlanMonth,
     setDailyGoalMinutes,
     setPreferredStudyTime,
+    recordStudyMinutes,
     recordPhrasePractice,
     recordTutorTurn,
     markLessonCompleted,
@@ -125,6 +126,10 @@ export default function App() {
     return (
       <DailyClassFocusView
         milestone={dailySession.milestone}
+        activeSection={dailySession.activeSection}
+        sectionMinutesSpent={
+          progress.sectionMinutesById[dailySession.activeSection.id] ?? 0
+        }
         overallDay={dailySession.overallDay}
         dayInMonth={dailySession.dayInMonth}
         todayLabel={todayLabel}
@@ -134,9 +139,12 @@ export default function App() {
         scoresByPhraseId={progress.scoresByPhraseId}
         dailyCompleted={progress.dailyChallengeCompletedDate === todayKey}
         streakDays={progress.streakDays}
-        onPhraseEvaluated={(id, acc) => recordPhrasePractice(id, acc, 2)}
+        onLogStudyMinute={(secId) => recordStudyMinutes(1, secId)}
+        onPhraseEvaluated={(id, acc, secId) =>
+          recordPhrasePractice(id, acc, 2, secId)
+        }
         onDailyCompleted={(dayNum) => markDailyChallengeCompleted(dayNum)}
-        onTutorTurnComplete={recordTutorTurn}
+        onTutorTurnComplete={(secId) => recordTutorTurn(secId)}
         onExit={() => {
           stopActiveAudio();
           setIsDailyClassOpen(false);
@@ -207,8 +215,12 @@ export default function App() {
             activePlanMonth={progress.activePlanMonth}
             onChangeLevel={setActiveLevel}
             onChangePlanMonth={setActivePlanMonth}
-            onTutorTurnComplete={recordTutorTurn}
-            onPhrasePracticeScore={(id, acc) => recordPhrasePractice(id, acc, 2)}
+            onTutorTurnComplete={() =>
+              recordTutorTurn(dailySession.activeSection.id)
+            }
+            onPhrasePracticeScore={(id, acc) =>
+              recordPhrasePractice(id, acc, 2, dailySession.activeSection.id)
+            }
           />
         )}
 
@@ -232,7 +244,9 @@ export default function App() {
             onSelectMonth={setActivePlanMonth}
             onChangeDailyGoal={setDailyGoalMinutes}
             onChangePreferredTime={setPreferredStudyTime}
-            onPhraseEvaluated={(id, acc) => recordPhrasePractice(id, acc, 2)}
+            onPhraseEvaluated={(id, acc) =>
+              recordPhrasePractice(id, acc, 2, dailySession.activeSection.id)
+            }
             onDailyCompleted={(dayNum) => markDailyChallengeCompleted(dayNum)}
             onOpenLiveClass={() => handleSelectTab("tutor")}
             onOpenDictionary={() => handleSelectTab("dictionary")}
@@ -254,10 +268,13 @@ export default function App() {
             monthlyExamResults={progress.monthlyExamResults}
             practicedPhraseIds={progress.practicedPhraseIds}
             scoresByPhraseId={progress.scoresByPhraseId}
+            sectionMinutesById={progress.sectionMinutesById}
             initialLessonId={pendingSectionId}
             onSelectLevel={setActiveLevel}
             onSelectMonth={setActivePlanMonth}
-            onPhraseEvaluated={(id, acc) => recordPhrasePractice(id, acc, 2)}
+            onPhraseEvaluated={(id, acc, secId) =>
+              recordPhrasePractice(id, acc, 2, secId)
+            }
             onLessonCompleted={markLessonCompleted}
             onFinishMonthlyExam={recordMonthlyExamResult}
             onClearInitialLesson={() => setPendingSectionId(null)}

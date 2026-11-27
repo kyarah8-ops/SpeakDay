@@ -16,13 +16,13 @@ interface MotivationCardProps {
   streakDays: number;
   xp: number;
   todayMinutes: number;
-  dailyGoalMinutes: 15 | 20 | 30;
+  dailyGoalMinutes: 15 | 20 | 30 | 45;
   preferredStudyTime: string;
   dailyChallengeDone: boolean;
   todayTutorTurnsCount: number;
   todayPhrasalsCount: number;
   failedSectionsCount: number;
-  onChangeDailyGoal: (min: 15 | 20 | 30) => void;
+  onChangeDailyGoal: (min: 15 | 20 | 30 | 45) => void;
   onChangePreferredTime: (time: string) => void;
   onOpenDictionary: () => void;
   onOpenLiveClass: () => void;
@@ -184,7 +184,7 @@ export function MotivationCard({
           <div className="flex items-center justify-between gap-2 pt-1">
             <span className="text-[11px] text-slate-500">Meta diaria:</span>
             <div className="flex items-center gap-1">
-              {([15, 20, 30] as const).map((min) => (
+              {([15, 20, 30, 45] as const).map((min) => (
                 <button
                   key={min}
                   type="button"
@@ -224,7 +224,7 @@ export function MotivationCard({
             <p className="text-xs text-slate-600">
               {mission1Done
                 ? "Completada hoy."
-                : "Completa las 3 frases de práctica oral abajo."}
+                : "Completa las 9 frases de práctica oral de hoy."}
             </p>
           </div>
         </div>

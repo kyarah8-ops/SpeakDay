@@ -38,13 +38,13 @@ interface DailyPronunciationStudioProps {
   streakDays: number;
   xp: number;
   todayMinutes: number;
-  dailyGoalMinutes: 15 | 20 | 30;
+  dailyGoalMinutes: 15 | 20 | 30 | 45;
   preferredStudyTime: string;
   todayTutorTurnsCount: number;
   todayPhrasalsCount: number;
   failedSectionsCount: number;
   onSelectMonth: (month: 1 | 2 | 3 | 4 | 5 | 6) => void;
-  onChangeDailyGoal: (min: 15 | 20 | 30) => void;
+  onChangeDailyGoal: (min: 15 | 20 | 30 | 45) => void;
   onChangePreferredTime: (time: string) => void;
   onPhraseEvaluated: (phraseId: string, accuracy: number) => void;
   onDailyCompleted: (dayNumber: number) => void;
@@ -445,11 +445,11 @@ export function DailyPronunciationStudio({
               <span>{currentPhrase.category}</span>
             </div>
 
-            {/* Phrase Queue Selector */}
+            {/* Phrase Queue Selector (9 daily phrases) */}
             <div
               role="tablist"
               aria-label="Frases de la clase de hoy"
-              className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200/80"
+              className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200/80"
             >
               {phrases.map((phrase, idx) => {
                 const isActive = idx === activeIndex;
@@ -463,13 +463,15 @@ export function DailyPronunciationStudio({
                     role="tab"
                     aria-selected={isActive}
                     onClick={() => setActiveIndex(idx)}
-                    className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       isActive
                         ? "bg-white text-slate-900 shadow-sm"
                         : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
-                    <span className="font-mono tabular-nums">0{idx + 1}</span>
+                    <span className="font-mono tabular-nums">
+                      {String(idx + 1).padStart(2, "0")}
+                    </span>
                     {isDone && (
                       <Check
                         className="w-3.5 h-3.5 text-[#059669]"
@@ -796,7 +798,12 @@ export function DailyPronunciationStudio({
                   className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-900 text-sm font-semibold transition-colors cursor-pointer"
                 >
                   <span>
-                    Siguiente frase (0{((activeIndex + 1) % phrases.length) + 1})
+                    Siguiente frase (
+                    {String(((activeIndex + 1) % phrases.length) + 1).padStart(
+                      2,
+                      "0"
+                    )}
+                    /{String(phrases.length).padStart(2, "0")})
                   </span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
