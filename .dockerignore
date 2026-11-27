@@ -1,0 +1,11 @@
+node_modules
+dist
+dev-dist
+.aistudio
+public/assets/aistudio
+bun.lock
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
