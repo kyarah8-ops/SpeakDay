@@ -12,7 +12,18 @@ async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
   const httpServer = http.createServer(app);
 
-  if (process.env.NODE_ENV !== "production") {
+  const isProduction =
+    process.env.NODE_ENV === "production" ||
+    process.env.npm_lifecycle_event === "start" ||
+    Boolean(process.env.RAILWAY_ENVIRONMENT) ||
+    Boolean(process.env.RAILWAY_PROJECT_ID) ||
+    Boolean(process.env.RAILWAY_PUBLIC_DOMAIN);
+
+  app.get("/api/health", (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  if (!isProduction) {
     const { createServer: createViteServer } = await import("vite");
     const hmrDisabled = process.env.DISABLE_HMR === "true";
 
@@ -74,7 +85,11 @@ export function injectQuery(url) {
   } else {
     const distPath = path.resolve(__dirname, "dist");
     app.use(express.static(distPath));
-    app.get("*", (_req, res) => {
+    app.use((req, res, next) => {
+      if (req.method !== "GET") {
+        next();
+        return;
+      }
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
