@@ -3,30 +3,38 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Award,
   Check,
   CheckCircle2,
+  ClipboardCheck,
   Ear,
   Mic,
   Square,
   Volume2,
+  XCircle,
 } from "lucide-react";
 import {
   LESSON_MODULES,
   LEVEL_OVERVIEWS,
   SIX_MONTH_PLAN,
 } from "../data/curriculum";
+import { MONTHLY_EXAMS } from "../data/dictionaryAndExams";
 import {
   CefrLevel,
   LessonModule,
+  MonthlyExamRecord,
   PronunciationEvaluation,
 } from "../types/learning";
 import { useAudioRecorder } from "../hooks/useAudioRecorder";
 import { playNativeEnglish } from "../utils/audioPlayer";
+import { MonthlyExamRunner } from "./MonthlyExamRunner";
 
 interface LessonsViewProps {
   activeLevel: CefrLevel;
   activePlanMonth: 1 | 2 | 3 | 4 | 5 | 6;
   completedLessonIds: string[];
+  failedSectionIds: string[];
+  monthlyExamResults: Record<number, MonthlyExamRecord>;
   practicedPhraseIds: string[];
   scoresByPhraseId: Record<string, number>;
   initialLessonId?: string | null;
@@ -34,6 +42,13 @@ interface LessonsViewProps {
   onSelectMonth: (month: 1 | 2 | 3 | 4 | 5 | 6) => void;
   onPhraseEvaluated: (phraseId: string, accuracy: number) => void;
   onLessonCompleted: (lessonId: string) => void;
+  onFinishMonthlyExam: (result: {
+    month: 1 | 2 | 3 | 4 | 5 | 6;
+    score: number;
+    passed: boolean;
+    wrongTopics: string[];
+    sectionIds: string[];
+  }) => void;
   onClearInitialLesson?: () => void;
 }
 
@@ -41,6 +56,8 @@ export function LessonsView({
   activeLevel,
   activePlanMonth,
   completedLessonIds,
+  failedSectionIds,
+  monthlyExamResults,
   practicedPhraseIds,
   scoresByPhraseId,
   initialLessonId,
@@ -48,9 +65,13 @@ export function LessonsView({
   onSelectMonth,
   onPhraseEvaluated,
   onLessonCompleted,
+  onFinishMonthlyExam,
   onClearInitialLesson,
 }: LessonsViewProps) {
   const [activeLesson, setActiveLesson] = useState<LessonModule | null>(null);
+  const [activeExamMonth, setActiveExamMonth] = useState<
+    1 | 2 | 3 | 4 | 5 | 6 | null
+  >(null);
   const [stepIdx, setStepIdx] = useState(0);
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
   const [isPlayingTts, setIsPlayingTts] = useState(false);
@@ -93,6 +114,7 @@ export function LessonsView({
   ).length;
 
   const openLesson = (lesson: LessonModule) => {
+    setActiveExamMonth(null);
     setActiveLesson(lesson);
     setStepIdx(0);
     setSelectedOption(null);
@@ -106,6 +128,25 @@ export function LessonsView({
     setEvalResult(null);
     setErrorMsg(null);
   };
+
+  if (activeExamMonth !== null) {
+    const examConfig =
+      MONTHLY_EXAMS.find((e) => e.month === activeExamMonth) ??
+      MONTHLY_EXAMS[0];
+    return (
+      <MonthlyExamRunner
+        exam={examConfig}
+        previousRecord={monthlyExamResults[activeExamMonth]}
+        onFinishExam={onFinishMonthlyExam}
+        onClose={() => setActiveExamMonth(null)}
+        onReviewSection={(sectionId) => {
+          setActiveExamMonth(null);
+          const sec = LESSON_MODULES.find((m) => m.id === sectionId);
+          if (sec) openLesson(sec);
+        }}
+      />
+    );
+  }
 
   if (activeLesson) {
     const phrase = activeLesson.phrases[stepIdx];
@@ -513,6 +554,7 @@ export function LessonsView({
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
           {SIX_MONTH_PLAN.map((m) => {
             const isSelectedMonth = m.month === activePlanMonth;
+            const examRec = monthlyExamResults[m.month];
             return (
               <button
                 key={m.month}
@@ -521,28 +563,140 @@ export function LessonsView({
                 className={`text-left p-3 rounded-lg border transition-colors cursor-pointer space-y-1 ${
                   isSelectedMonth
                     ? "bg-[#0284C7]/5 border-[#0284C7]"
+                    : examRec?.status === "failed"
+                    ? "bg-red-50/50 border-red-200 hover:border-red-300"
+                    : examRec?.status === "passed"
+                    ? "bg-emerald-50/40 border-emerald-200 hover:border-emerald-300"
                     : "bg-slate-50/70 border-slate-200 hover:border-slate-300"
                 }`}
               >
                 <div className="flex items-center justify-between text-xs font-semibold">
-                  <span className={isSelectedMonth ? "text-[#0369A1]" : "text-slate-900"}>
+                  <span
+                    className={
+                      isSelectedMonth
+                        ? "text-[#0369A1]"
+                        : examRec?.status === "failed"
+                        ? "text-[#DC2626]"
+                        : "text-slate-900"
+                    }
+                  >
                     Mes {m.month}
                   </span>
-                  <span className="font-mono text-slate-500">{m.level}</span>
+                  <span className="font-mono text-slate-500">
+                    {examRec
+                      ? `${examRec.score}%`
+                      : m.level}
+                  </span>
                 </div>
                 <p className="text-[11px] text-slate-600 line-clamp-2 leading-snug">
                   {m.titleEs.replace(`Mes ${m.month} · `, "")}
                 </p>
+                {examRec && (
+                  <p
+                    className={`text-[10px] font-semibold ${
+                      examRec.status === "passed"
+                        ? "text-[#059669]"
+                        : "text-[#DC2626]"
+                    }`}
+                  >
+                    {examRec.status === "passed" ? "Aprobado" : "Reprobado"}
+                  </p>
+                )}
               </button>
             );
           })}
         </div>
       </div>
 
+      {/* Monthly Exam Card for Active Month */}
+      {(() => {
+        const activeExam =
+          MONTHLY_EXAMS.find((e) => e.month === activePlanMonth) ??
+          MONTHLY_EXAMS[0];
+        const examRec = monthlyExamResults[activePlanMonth];
+        const isPassed = examRec?.status === "passed";
+        const isFailed = examRec?.status === "failed";
+
+        return (
+          <div
+            className={`border rounded-xl p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+              isFailed
+                ? "bg-red-50/60 border-red-300"
+                : isPassed
+                ? "bg-emerald-50/50 border-emerald-300"
+                : "bg-white border-slate-200"
+            }`}
+          >
+            <div className="space-y-1.5 max-w-2xl">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                {isPassed ? (
+                  <span className="inline-flex items-center gap-1 text-[#059669]">
+                    <Award className="w-4 h-4" />
+                    <span>Examen aprobado ({examRec.score}%)</span>
+                  </span>
+                ) : isFailed ? (
+                  <span className="inline-flex items-center gap-1 text-[#DC2626]">
+                    <XCircle className="w-4 h-4" />
+                    <span>
+                      Sección reprobada ({examRec.score}% · mínimo{" "}
+                      {activeExam.passingScore}%)
+                    </span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[#0369A1]">
+                    <ClipboardCheck className="w-4 h-4" />
+                    <span>Evaluación mensual obligatoria</span>
+                  </span>
+                )}
+                <span aria-hidden="true" className="text-slate-400">
+                  ·
+                </span>
+                <span className="text-slate-600 font-normal">
+                  Mes {activePlanMonth} (Nivel {activeExam.level})
+                </span>
+              </div>
+
+              <h2 className="font-display text-lg font-semibold text-slate-900">
+                {activeExam.titleEs}
+              </h2>
+              <p className="text-sm text-slate-600">
+                {isFailed
+                  ? "No alcanzaste el 70% en tu último intento. Repasa las secciones marcadas como reprobadas abajo y vuelve a presentar el examen."
+                  : isPassed
+                  ? "Ya aprobaste este mes con nota suficiente. Puedes repetir el examen cuando quieras para mejorar tu calificación."
+                  : "Evalúa oído, phrasal verbs, traducción natural y respuesta hablada. Si obtienes menos del 70%, reprobarás las secciones de este mes."}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setActiveExamMonth(activePlanMonth)}
+              className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                isFailed
+                  ? "bg-[#DC2626] hover:bg-red-700 text-white"
+                  : isPassed
+                  ? "bg-slate-900 hover:bg-slate-800 text-white"
+                  : "bg-[#0284C7] hover:bg-[#0369A1] text-white"
+              }`}
+            >
+              <ClipboardCheck className="w-4 h-4" />
+              <span>
+                {isFailed
+                  ? `Reintentar examen Mes ${activePlanMonth}`
+                  : isPassed
+                  ? "Repetir examen"
+                  : `Rendir examen Mes ${activePlanMonth}`}
+              </span>
+            </button>
+          </div>
+        );
+      })()}
+
       {/* Sections Grid for Active Level */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {levelSections.map((section) => {
           const isCompleted = completedLessonIds.includes(section.id);
+          const isFailedSection = failedSectionIds.includes(section.id);
           const practicedCount = section.phrases.filter((p) =>
             practicedPhraseIds.includes(p.id)
           ).length;
@@ -561,7 +715,11 @@ export function LessonsView({
           return (
             <article
               key={section.id}
-              className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col justify-between transition-colors hover:border-slate-300"
+              className={`bg-white border rounded-xl overflow-hidden flex flex-col justify-between transition-colors ${
+                isFailedSection
+                  ? "border-red-300 ring-1 ring-red-200"
+                  : "border-slate-200 hover:border-slate-300"
+              }`}
             >
               <div>
                 <div className="aspect-[4/3] w-full bg-slate-100 overflow-hidden">
@@ -606,12 +764,17 @@ export function LessonsView({
                       </span>
                     </div>
 
-                    {isCompleted && (
+                    {isFailedSection ? (
+                      <span className="inline-flex items-center gap-1 font-semibold text-[#DC2626]">
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <span>Sección reprobada</span>
+                      </span>
+                    ) : isCompleted ? (
                       <span className="inline-flex items-center gap-1 font-semibold text-[#059669]">
                         <Check className="w-3.5 h-3.5" />
-                        <span>Completada</span>
+                        <span>Aprobada</span>
                       </span>
-                    )}
+                    ) : null}
                   </div>
 
                   <h3 className="font-display text-xl font-semibold text-slate-900">
@@ -636,10 +799,18 @@ export function LessonsView({
                 <button
                   type="button"
                   onClick={() => openLesson(section)}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-white text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    isFailedSection
+                      ? "bg-[#DC2626] hover:bg-red-700"
+                      : "bg-[#0284C7] hover:bg-[#0369A1]"
+                  }`}
                 >
                   <span>
-                    {isCompleted ? "Repasar sección" : "Iniciar sección"}
+                    {isFailedSection
+                      ? "Repetir sección"
+                      : isCompleted
+                      ? "Repasar sección"
+                      : "Iniciar sección"}
                   </span>
                   <ArrowRight className="w-4 h-4" />
                 </button>

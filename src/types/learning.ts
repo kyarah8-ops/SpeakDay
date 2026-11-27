@@ -1,10 +1,21 @@
-export type AppTab = "tutor" | "daily" | "lessons" | "conversation" | "progress";
+export type AppTab =
+  | "tutor"
+  | "daily"
+  | "lessons"
+  | "dictionary"
+  | "progress";
 
 export type CefrLevel = "A1" | "A2" | "B1" | "B2";
 
 export type VoiceOption = "Kore" | "Puck" | "Zephyr";
 
 export type TutorMode = "comprehensive" | "translation" | "conversation";
+
+export type PhrasalVerbCategory =
+  | "Rutina diaria"
+  | "Trabajo y gestiones"
+  | "Vida social y viajes"
+  | "Imprevistos y soluciones";
 
 export interface WordSegment {
   text: string;
@@ -95,6 +106,73 @@ export interface ConversationScenario {
   starterHints: string[];
 }
 
+export interface PhrasalVerbItem {
+  id: string;
+  verb: string;
+  ipa: string;
+  spanishApprox: string;
+  meaningEs: string;
+  category: PhrasalVerbCategory;
+  level: CefrLevel;
+  monthNumber: 1 | 2 | 3 | 4 | 5 | 6;
+  separableNoteEs: string;
+  exampleEn: string;
+  exampleEs: string;
+}
+
+export interface DictionaryEntry {
+  id: string;
+  headwordEn: string;
+  partOfSpeech: string;
+  ipa: string;
+  spanishApprox: string;
+  translationsEs: string[];
+  usageNoteEs: string;
+  falseFriendWarningEs?: string;
+  examples: Array<{
+    en: string;
+    es: string;
+  }>;
+  relatedPhrasalVerbs?: string[];
+  level?: CefrLevel;
+  isUserSaved?: boolean;
+}
+
+export interface MonthlyExamQuestion {
+  id: string;
+  skillType: "listening" | "phrasal_verb" | "translation" | "context";
+  skillLabelEs: string;
+  promptEs: string;
+  audioTextEn?: string;
+  options: string[];
+  correctOption: string;
+  explanationEs: string;
+}
+
+export interface MonthlyExamConfig {
+  month: 1 | 2 | 3 | 4 | 5 | 6;
+  level: CefrLevel;
+  titleEs: string;
+  passingScore: number;
+  sectionIds: string[];
+  questions: MonthlyExamQuestion[];
+  practicalPrompt: {
+    situationEs: string;
+    targetMeaningEs: string;
+    sampleAnswerEn: string;
+    hintEs: string;
+  };
+}
+
+export interface MonthlyExamRecord {
+  month: 1 | 2 | 3 | 4 | 5 | 6;
+  status: "passed" | "failed";
+  score: number;
+  attempts: number;
+  lastAttemptDate: string;
+  wrongTopics: string[];
+}
+
 export interface WordScore {
   word: string;
   matched: boolean;
@@ -151,7 +229,18 @@ export interface ProgressState {
   lastPracticeDate: string | null;
   practicedPhraseIds: string[];
   completedLessonIds: string[];
+  failedSectionIds: string[];
+  monthlyExamResults: Record<number, MonthlyExamRecord>;
+  masteredPhrasalIds: string[];
+  savedDictionaryEntries: DictionaryEntry[];
+  xp: number;
+  dailyGoalMinutes: 15 | 20 | 30;
+  preferredStudyTime: string;
   dailyChallengeCompletedDate: string | null;
+  dailyPhrasalCountDate: string | null;
+  dailyPhrasalCountToday: number;
+  dailyTutorTurnsDate: string | null;
+  dailyTutorTurnsToday: number;
   scoresByPhraseId: Record<string, number>;
   weeklyMinutes: Record<string, number>;
   totalAttempts: number;

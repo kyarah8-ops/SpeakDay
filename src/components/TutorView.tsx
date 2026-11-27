@@ -23,6 +23,7 @@ import {
 } from "../types/learning";
 import { RecordedClip, useAudioRecorder } from "../hooks/useAudioRecorder";
 import { playNativeEnglish, stopActiveAudio } from "../utils/audioPlayer";
+import { ConversationView } from "./ConversationView";
 
 interface TutorViewProps {
   activeLevel: CefrLevel;
@@ -72,6 +73,7 @@ export function TutorView({
   onTutorTurnComplete,
   onPhrasePracticeScore,
 }: TutorViewProps) {
+  const [classView, setClassView] = useState<"claire" | "scenarios">("claire");
   const [mode, setMode] = useState<TutorMode>("comprehensive");
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [handsFreeClass, setHandsFreeClass] = useState(false);
@@ -429,54 +431,96 @@ export function TutorView({
           </h1>
         </div>
 
-        {/* Month & Focus Controls */}
+        {/* View, Month & Focus Controls */}
         <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-auto">
           <div
             role="group"
-            aria-label="Mes del plan de 6 meses"
+            aria-label="Tipo de práctica en vivo"
             className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200/80"
           >
-            {SIX_MONTH_PLAN.map((m) => (
-              <button
-                key={m.month}
-                type="button"
-                onClick={() => {
-                  onChangePlanMonth(m.month);
-                  onChangeLevel(m.level);
-                }}
-                className={`px-2 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  activePlanMonth === m.month
-                    ? "bg-white text-slate-900 shadow-sm"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                M{m.month}
-              </button>
-            ))}
+            <button
+              type="button"
+              onClick={() => setClassView("claire")}
+              className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                classView === "claire"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Profesora Claire
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                stopActiveAudio();
+                setIsTeacherSpeaking(false);
+                setClassView("scenarios");
+              }}
+              className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                classView === "scenarios"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Escenarios reales
+            </button>
           </div>
 
-          <div
-            role="group"
-            aria-label="Enfoque de la clase"
-            className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200/80"
-          >
-            {(Object.keys(MODE_LABELS) as TutorMode[]).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setMode(m)}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  mode === m
-                    ? "bg-white text-slate-900 shadow-sm"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
+          {classView === "claire" && (
+            <>
+              <div
+                role="group"
+                aria-label="Mes del plan de 6 meses"
+                className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200/80"
               >
-                {MODE_LABELS[m]}
-              </button>
-            ))}
-          </div>
+                {SIX_MONTH_PLAN.map((m) => (
+                  <button
+                    key={m.month}
+                    type="button"
+                    onClick={() => {
+                      onChangePlanMonth(m.month);
+                      onChangeLevel(m.level);
+                    }}
+                    className={`px-2 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                      activePlanMonth === m.month
+                        ? "bg-white text-slate-900 shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    M{m.month}
+                  </button>
+                ))}
+              </div>
+
+              <div
+                role="group"
+                aria-label="Enfoque de la clase"
+                className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200/80"
+              >
+                {(Object.keys(MODE_LABELS) as TutorMode[]).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setMode(m)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                      mode === m
+                        ? "bg-white text-slate-900 shadow-sm"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {MODE_LABELS[m]}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </div>
+
+      {classView === "scenarios" ? (
+        <ConversationView />
+      ) : (
+      <>
 
       {/* Main Split Classroom: Left Teacher Presence (5 cols) / Right Corrections Whiteboard (7 cols) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -1032,6 +1076,8 @@ export function TutorView({
           )}
         </div>
       </div>
+      </>
+      )}
     </section>
   );
 }

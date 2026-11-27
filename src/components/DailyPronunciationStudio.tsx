@@ -21,6 +21,7 @@ import {
 } from "../types/learning";
 import { useAudioRecorder } from "../hooks/useAudioRecorder";
 import { playAudioUrl, playNativeEnglish } from "../utils/audioPlayer";
+import { MotivationCard } from "./MotivationCard";
 
 interface DailyPronunciationStudioProps {
   milestone: SixMonthMilestone;
@@ -34,10 +35,21 @@ interface DailyPronunciationStudioProps {
   scoresByPhraseId: Record<string, number>;
   dailyCompleted: boolean;
   streakDays: number;
+  xp: number;
+  todayMinutes: number;
+  dailyGoalMinutes: 15 | 20 | 30;
+  preferredStudyTime: string;
+  todayTutorTurnsCount: number;
+  todayPhrasalsCount: number;
+  failedSectionsCount: number;
   onSelectMonth: (month: 1 | 2 | 3 | 4 | 5 | 6) => void;
+  onChangeDailyGoal: (min: 15 | 20 | 30) => void;
+  onChangePreferredTime: (time: string) => void;
   onPhraseEvaluated: (phraseId: string, accuracy: number) => void;
   onDailyCompleted: (dayNumber: number) => void;
   onOpenLiveClass: () => void;
+  onOpenDictionary: () => void;
+  onOpenFailedSection: () => void;
 }
 
 export function DailyPronunciationStudio({
@@ -49,10 +61,21 @@ export function DailyPronunciationStudio({
   scoresByPhraseId,
   dailyCompleted,
   streakDays,
+  xp,
+  todayMinutes,
+  dailyGoalMinutes,
+  preferredStudyTime,
+  todayTutorTurnsCount,
+  todayPhrasalsCount,
+  failedSectionsCount,
   onSelectMonth,
+  onChangeDailyGoal,
+  onChangePreferredTime,
   onPhraseEvaluated,
   onDailyCompleted,
   onOpenLiveClass,
+  onOpenDictionary,
+  onOpenFailedSection,
 }: DailyPronunciationStudioProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [voice, setVoice] = useState<VoiceOption>("Kore");
@@ -305,6 +328,24 @@ export function DailyPronunciationStudio({
           </p>
         </div>
       </div>
+
+      {/* Daily Motivation & Missions Hub */}
+      <MotivationCard
+        streakDays={streakDays}
+        xp={xp}
+        todayMinutes={todayMinutes}
+        dailyGoalMinutes={dailyGoalMinutes}
+        preferredStudyTime={preferredStudyTime}
+        dailyChallengeDone={dailyCompleted}
+        todayTutorTurnsCount={todayTutorTurnsCount}
+        todayPhrasalsCount={todayPhrasalsCount}
+        failedSectionsCount={failedSectionsCount}
+        onChangeDailyGoal={onChangeDailyGoal}
+        onChangePreferredTime={onChangePreferredTime}
+        onOpenDictionary={onOpenDictionary}
+        onOpenLiveClass={onOpenLiveClass}
+        onOpenFailedSection={onOpenFailedSection}
+      />
 
       {/* BLOCK 1: Blind Listening Warmup (Train the Ear First!) */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">

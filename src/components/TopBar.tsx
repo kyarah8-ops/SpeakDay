@@ -10,7 +10,7 @@ const NAV_ITEMS: Array<{ id: AppTab; label: string }> = [
   { id: "tutor", label: "Clase en vivo" },
   { id: "daily", label: "Práctica diaria" },
   { id: "lessons", label: "Niveles" },
-  { id: "conversation", label: "Conversación" },
+  { id: "dictionary", label: "Diccionario" },
   { id: "progress", label: "Progreso" },
 ];
 

@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { CefrLevel, ProgressState } from "../types/learning";
+import {
+  CefrLevel,
+  DictionaryEntry,
+  MonthlyExamRecord,
+  ProgressState,
+} from "../types/learning";
 import { SIX_MONTH_PLAN } from "../data/curriculum";
 
-const STORAGE_KEY = "speakday_progress_v3";
+const STORAGE_KEY = "speakday_progress_v4";
 
 export function getTodayKey(): string {
   const now = new Date();
@@ -29,18 +34,40 @@ const DEFAULT_PROGRESS: ProgressState = {
   lastPracticeDate: null,
   practicedPhraseIds: [],
   completedLessonIds: [],
+  failedSectionIds: [],
+  monthlyExamResults: {},
+  masteredPhrasalIds: [],
+  savedDictionaryEntries: [],
+  xp: 0,
+  dailyGoalMinutes: 15,
+  preferredStudyTime: "08:30",
   dailyChallengeCompletedDate: null,
+  dailyPhrasalCountDate: null,
+  dailyPhrasalCountToday: 0,
+  dailyTutorTurnsDate: null,
+  dailyTutorTurnsToday: 0,
   scoresByPhraseId: {},
   weeklyMinutes: {},
   totalAttempts: 0,
   tutorSessionsCount: 0,
 };
 
+function computeNextStreak(prev: ProgressState, today: string, yesterday: string): number {
+  if (prev.lastPracticeDate === today) {
+    return Math.max(1, prev.streakDays);
+  }
+  if (prev.lastPracticeDate === yesterday) {
+    return prev.streakDays + 1;
+  }
+  return 1;
+}
+
 export function useProgress() {
   const [progress, setProgress] = useState<ProgressState>(() => {
     try {
       const raw =
         localStorage.getItem(STORAGE_KEY) ||
+        localStorage.getItem("speakday_progress_v3") ||
         localStorage.getItem("speakday_progress_v2") ||
         localStorage.getItem("speakday_progress_v1");
       if (!raw) return DEFAULT_PROGRESS;
@@ -78,21 +105,27 @@ export function useProgress() {
     }));
   }, []);
 
+  const setDailyGoalMinutes = useCallback((minutes: 15 | 20 | 30) => {
+    setProgress((prev) => ({
+      ...prev,
+      dailyGoalMinutes: minutes,
+    }));
+  }, []);
+
+  const setPreferredStudyTime = useCallback((time: string) => {
+    setProgress((prev) => ({
+      ...prev,
+      preferredStudyTime: time,
+    }));
+  }, []);
+
   const recordPhrasePractice = useCallback(
-    (phraseId: string, accuracy: number, minutesSpent = 1) => {
+    (phraseId: string, accuracy: number, minutesSpent = 2) => {
       const today = getTodayKey();
       const yesterday = getYesterdayKey();
 
       setProgress((prev) => {
-        let nextStreak = prev.streakDays;
-        if (prev.lastPracticeDate === today) {
-          nextStreak = Math.max(1, prev.streakDays);
-        } else if (prev.lastPracticeDate === yesterday) {
-          nextStreak = prev.streakDays + 1;
-        } else {
-          nextStreak = 1;
-        }
-
+        const nextStreak = computeNextStreak(prev, today, yesterday);
         const nextPracticed = prev.practicedPhraseIds.includes(phraseId)
           ? prev.practicedPhraseIds
           : [...prev.practicedPhraseIds, phraseId];
@@ -108,6 +141,8 @@ export function useProgress() {
           [today]: (prev.weeklyMinutes[today] ?? 0) + minutesSpent,
         };
 
+        const bonusXp = accuracy >= 80 ? 15 : 10;
+
         return {
           ...prev,
           streakDays: nextStreak,
@@ -116,6 +151,7 @@ export function useProgress() {
           scoresByPhraseId: nextScores,
           weeklyMinutes: nextWeekly,
           totalAttempts: prev.totalAttempts + 1,
+          xp: prev.xp + bonusXp,
         };
       });
     },
@@ -126,33 +162,48 @@ export function useProgress() {
     const today = getTodayKey();
     const yesterday = getYesterdayKey();
     setProgress((prev) => {
-      let nextStreak = prev.streakDays;
-      if (prev.lastPracticeDate === today) {
-        nextStreak = Math.max(1, prev.streakDays);
-      } else if (prev.lastPracticeDate === yesterday) {
-        nextStreak = prev.streakDays + 1;
-      } else {
-        nextStreak = 1;
-      }
+      const nextStreak = computeNextStreak(prev, today, yesterday);
+      const turnsToday =
+        prev.dailyTutorTurnsDate === today ? prev.dailyTutorTurnsToday + 1 : 1;
+
       return {
         ...prev,
         streakDays: nextStreak,
         lastPracticeDate: today,
         tutorSessionsCount: prev.tutorSessionsCount + 1,
+        dailyTutorTurnsDate: today,
+        dailyTutorTurnsToday: turnsToday,
+        xp: prev.xp + 15,
         weeklyMinutes: {
           ...prev.weeklyMinutes,
-          [today]: (prev.weeklyMinutes[today] ?? 0) + 2,
+          [today]: (prev.weeklyMinutes[today] ?? 0) + 3,
         },
       };
     });
   }, []);
 
   const markLessonCompleted = useCallback((lessonId: string) => {
+    const today = getTodayKey();
+    const yesterday = getYesterdayKey();
     setProgress((prev) => {
-      if (prev.completedLessonIds.includes(lessonId)) return prev;
+      const alreadyCompleted = prev.completedLessonIds.includes(lessonId);
+      const nextCompleted = alreadyCompleted
+        ? prev.completedLessonIds
+        : [...prev.completedLessonIds, lessonId];
+      const nextFailed = prev.failedSectionIds.filter((id) => id !== lessonId);
+      const nextStreak = computeNextStreak(prev, today, yesterday);
+
       return {
         ...prev,
-        completedLessonIds: [...prev.completedLessonIds, lessonId],
+        streakDays: nextStreak,
+        lastPracticeDate: today,
+        completedLessonIds: nextCompleted,
+        failedSectionIds: nextFailed,
+        xp: prev.xp + (alreadyCompleted ? 5 : 25),
+        weeklyMinutes: {
+          ...prev.weeklyMinutes,
+          [today]: (prev.weeklyMinutes[today] ?? 0) + 3,
+        },
       };
     });
   }, []);
@@ -160,6 +211,7 @@ export function useProgress() {
   const markDailyChallengeCompleted = useCallback((planDayNum?: number) => {
     const today = getTodayKey();
     setProgress((prev) => {
+      const firstToday = prev.dailyChallengeCompletedDate !== today;
       const nextDays =
         planDayNum && !prev.completedPlanDays.includes(planDayNum)
           ? [...prev.completedPlanDays, planDayNum]
@@ -168,9 +220,157 @@ export function useProgress() {
         ...prev,
         dailyChallengeCompletedDate: today,
         completedPlanDays: nextDays,
+        xp: prev.xp + (firstToday ? 30 : 0),
       };
     });
   }, []);
+
+  const toggleMasteredPhrasal = useCallback((phrasalId: string) => {
+    const today = getTodayKey();
+    const yesterday = getYesterdayKey();
+    setProgress((prev) => {
+      const exists = prev.masteredPhrasalIds.includes(phrasalId);
+      if (exists) {
+        return {
+          ...prev,
+          masteredPhrasalIds: prev.masteredPhrasalIds.filter(
+            (id) => id !== phrasalId
+          ),
+        };
+      }
+      const nextStreak = computeNextStreak(prev, today, yesterday);
+      const phrasalsToday =
+        prev.dailyPhrasalCountDate === today
+          ? prev.dailyPhrasalCountToday + 1
+          : 1;
+
+      return {
+        ...prev,
+        streakDays: nextStreak,
+        lastPracticeDate: today,
+        masteredPhrasalIds: [...prev.masteredPhrasalIds, phrasalId],
+        dailyPhrasalCountDate: today,
+        dailyPhrasalCountToday: phrasalsToday,
+        xp: prev.xp + 15,
+        weeklyMinutes: {
+          ...prev.weeklyMinutes,
+          [today]: (prev.weeklyMinutes[today] ?? 0) + 2,
+        },
+      };
+    });
+  }, []);
+
+  const saveDictionaryEntry = useCallback((entry: DictionaryEntry) => {
+    const today = getTodayKey();
+    const yesterday = getYesterdayKey();
+    setProgress((prev) => {
+      const exists = prev.savedDictionaryEntries.some(
+        (e) =>
+          e.headwordEn.toLowerCase() === entry.headwordEn.toLowerCase()
+      );
+      const nextStreak = computeNextStreak(prev, today, yesterday);
+      if (exists) return prev;
+      return {
+        ...prev,
+        streakDays: nextStreak,
+        lastPracticeDate: today,
+        savedDictionaryEntries: [
+          { ...entry, isUserSaved: true },
+          ...prev.savedDictionaryEntries,
+        ],
+        xp: prev.xp + 10,
+        weeklyMinutes: {
+          ...prev.weeklyMinutes,
+          [today]: (prev.weeklyMinutes[today] ?? 0) + 1,
+        },
+      };
+    });
+  }, []);
+
+  const removeDictionaryEntry = useCallback((headwordEn: string) => {
+    setProgress((prev) => ({
+      ...prev,
+      savedDictionaryEntries: prev.savedDictionaryEntries.filter(
+        (e) => e.headwordEn.toLowerCase() !== headwordEn.toLowerCase()
+      ),
+    }));
+  }, []);
+
+  const recordMonthlyExamResult = useCallback(
+    (params: {
+      month: 1 | 2 | 3 | 4 | 5 | 6;
+      score: number;
+      passed: boolean;
+      wrongTopics: string[];
+      sectionIds: string[];
+    }) => {
+      const { month, score, passed, wrongTopics, sectionIds } = params;
+      const today = getTodayKey();
+      const yesterday = getYesterdayKey();
+
+      setProgress((prev) => {
+        const prevRecord = prev.monthlyExamResults[month];
+        const attempts = (prevRecord?.attempts ?? 0) + 1;
+        const nextRecord: MonthlyExamRecord = {
+          month,
+          status: passed ? "passed" : "failed",
+          score,
+          attempts,
+          lastAttemptDate: today,
+          wrongTopics,
+        };
+
+        const nextStreak = computeNextStreak(prev, today, yesterday);
+
+        // If FAILED -> FAIL THE SECTION! Remove from completedLessonIds and mark in failedSectionIds
+        // If PASSED -> Clear from failedSectionIds, ensure sections are marked completed, award XP
+        let nextCompleted = prev.completedLessonIds;
+        let nextFailed = prev.failedSectionIds;
+
+        if (passed) {
+          nextFailed = prev.failedSectionIds.filter(
+            (id) => !sectionIds.includes(id)
+          );
+          const toAdd = sectionIds.filter((id) => !nextCompleted.includes(id));
+          nextCompleted = [...nextCompleted, ...toAdd];
+        } else {
+          nextCompleted = prev.completedLessonIds.filter(
+            (id) => !sectionIds.includes(id)
+          );
+          const toFail = sectionIds.filter((id) => !nextFailed.includes(id));
+          nextFailed = [...nextFailed, ...toFail];
+        }
+
+        const nextMonth =
+          passed && prev.activePlanMonth === month && month < 6
+            ? ((month + 1) as 1 | 2 | 3 | 4 | 5 | 6)
+            : prev.activePlanMonth;
+        const nextMilestone = SIX_MONTH_PLAN.find(
+          (m) => m.month === nextMonth
+        );
+
+        return {
+          ...prev,
+          streakDays: nextStreak,
+          lastPracticeDate: today,
+          monthlyExamResults: {
+            ...prev.monthlyExamResults,
+            [month]: nextRecord,
+          },
+          completedLessonIds: nextCompleted,
+          failedSectionIds: nextFailed,
+          activePlanMonth: nextMonth,
+          activeLevel: nextMilestone ? nextMilestone.level : prev.activeLevel,
+          xp: prev.xp + (passed ? 100 : 15),
+          weeklyMinutes: {
+            ...prev.weeklyMinutes,
+            [today]: (prev.weeklyMinutes[today] ?? 0) + 5,
+          },
+        };
+      });
+    },
+    []
+  );
 
   const resetProgress = useCallback(() => {
     setProgress(DEFAULT_PROGRESS);
@@ -183,15 +383,33 @@ export function useProgress() {
     return Math.round(sum / values.length);
   })();
 
+  const today = getTodayKey();
+  const todayMinutes = progress.weeklyMinutes[today] ?? 0;
+  const todayPhrasalsCount =
+    progress.dailyPhrasalCountDate === today
+      ? progress.dailyPhrasalCountToday
+      : 0;
+  const todayTutorTurnsCount =
+    progress.dailyTutorTurnsDate === today ? progress.dailyTutorTurnsToday : 0;
+
   return {
     progress,
     averageAccuracy,
+    todayMinutes,
+    todayPhrasalsCount,
+    todayTutorTurnsCount,
     setActiveLevel,
     setActivePlanMonth,
+    setDailyGoalMinutes,
+    setPreferredStudyTime,
     recordPhrasePractice,
     recordTutorTurn,
     markLessonCompleted,
     markDailyChallengeCompleted,
+    toggleMasteredPhrasal,
+    saveDictionaryEntry,
+    removeDictionaryEntry,
+    recordMonthlyExamResult,
     resetProgress,
   };
 }

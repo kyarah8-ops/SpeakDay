@@ -4,7 +4,7 @@ import { TopBar } from "./components/TopBar";
 import { DailyPronunciationStudio } from "./components/DailyPronunciationStudio";
 import { LessonsView } from "./components/LessonsView";
 import { TutorView } from "./components/TutorView";
-import { ConversationView } from "./components/ConversationView";
+import { DictionaryView } from "./components/DictionaryView";
 import { ProgressView } from "./components/ProgressView";
 import { OfflineIndicator } from "./components/OfflineIndicator";
 import { MobileAppModal, MobileModalTab } from "./components/MobileAppModal";
@@ -38,12 +38,21 @@ export default function App() {
   const {
     progress,
     averageAccuracy,
+    todayMinutes,
+    todayPhrasalsCount,
+    todayTutorTurnsCount,
     setActiveLevel,
     setActivePlanMonth,
+    setDailyGoalMinutes,
+    setPreferredStudyTime,
     recordPhrasePractice,
     recordTutorTurn,
     markLessonCompleted,
     markDailyChallengeCompleted,
+    toggleMasteredPhrasal,
+    saveDictionaryEntry,
+    removeDictionaryEntry,
+    recordMonthlyExamResult,
     resetProgress,
   } = useProgress();
 
@@ -60,6 +69,11 @@ export default function App() {
 
   const handleOpenSectionFromProgress = (sectionId: string) => {
     setPendingSectionId(sectionId);
+    handleSelectTab("lessons");
+  };
+
+  const handleOpenMonthExamFromProgress = (month: 1 | 2 | 3 | 4 | 5 | 6) => {
+    setActivePlanMonth(month);
     handleSelectTab("lessons");
   };
 
@@ -149,7 +163,7 @@ export default function App() {
             onChangeLevel={setActiveLevel}
             onChangePlanMonth={setActivePlanMonth}
             onTutorTurnComplete={recordTutorTurn}
-            onPhrasePracticeScore={(id, acc) => recordPhrasePractice(id, acc, 1)}
+            onPhrasePracticeScore={(id, acc) => recordPhrasePractice(id, acc, 2)}
           />
         )}
 
@@ -163,10 +177,26 @@ export default function App() {
             scoresByPhraseId={progress.scoresByPhraseId}
             dailyCompleted={progress.dailyChallengeCompletedDate === todayKey}
             streakDays={progress.streakDays}
+            xp={progress.xp}
+            todayMinutes={todayMinutes}
+            dailyGoalMinutes={progress.dailyGoalMinutes}
+            preferredStudyTime={progress.preferredStudyTime}
+            todayTutorTurnsCount={todayTutorTurnsCount}
+            todayPhrasalsCount={todayPhrasalsCount}
+            failedSectionsCount={progress.failedSectionIds.length}
             onSelectMonth={setActivePlanMonth}
-            onPhraseEvaluated={(id, acc) => recordPhrasePractice(id, acc, 1)}
+            onChangeDailyGoal={setDailyGoalMinutes}
+            onChangePreferredTime={setPreferredStudyTime}
+            onPhraseEvaluated={(id, acc) => recordPhrasePractice(id, acc, 2)}
             onDailyCompleted={(dayNum) => markDailyChallengeCompleted(dayNum)}
             onOpenLiveClass={() => handleSelectTab("tutor")}
+            onOpenDictionary={() => handleSelectTab("dictionary")}
+            onOpenFailedSection={() => {
+              if (progress.failedSectionIds[0]) {
+                setPendingSectionId(progress.failedSectionIds[0]);
+              }
+              handleSelectTab("lessons");
+            }}
           />
         )}
 
@@ -175,24 +205,36 @@ export default function App() {
             activeLevel={progress.activeLevel}
             activePlanMonth={progress.activePlanMonth}
             completedLessonIds={progress.completedLessonIds}
+            failedSectionIds={progress.failedSectionIds}
+            monthlyExamResults={progress.monthlyExamResults}
             practicedPhraseIds={progress.practicedPhraseIds}
             scoresByPhraseId={progress.scoresByPhraseId}
             initialLessonId={pendingSectionId}
             onSelectLevel={setActiveLevel}
             onSelectMonth={setActivePlanMonth}
-            onPhraseEvaluated={(id, acc) => recordPhrasePractice(id, acc, 1)}
+            onPhraseEvaluated={(id, acc) => recordPhrasePractice(id, acc, 2)}
             onLessonCompleted={markLessonCompleted}
+            onFinishMonthlyExam={recordMonthlyExamResult}
             onClearInitialLesson={() => setPendingSectionId(null)}
           />
         )}
 
-        {activeTab === "conversation" && <ConversationView />}
+        {activeTab === "dictionary" && (
+          <DictionaryView
+            masteredPhrasalIds={progress.masteredPhrasalIds}
+            savedDictionaryEntries={progress.savedDictionaryEntries}
+            onToggleMasteredPhrasal={toggleMasteredPhrasal}
+            onSaveDictionaryEntry={saveDictionaryEntry}
+            onRemoveDictionaryEntry={removeDictionaryEntry}
+          />
+        )}
 
         {activeTab === "progress" && (
           <ProgressView
             progress={progress}
             averageAccuracy={averageAccuracy}
             onOpenSection={handleOpenSectionFromProgress}
+            onOpenMonthExam={handleOpenMonthExamFromProgress}
             onResetProgress={resetProgress}
           />
         )}
@@ -230,6 +272,13 @@ export default function App() {
               className="hover:text-slate-900 transition-colors cursor-pointer"
             >
               Niveles
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectTab("dictionary")}
+              className="hover:text-slate-900 transition-colors cursor-pointer"
+            >
+              Diccionario
             </button>
             <button
               type="button"

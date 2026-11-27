@@ -510,6 +510,201 @@ Also provide:
   }
 });
 
+app.post("/api/dictionary", async (req, res) => {
+  try {
+    const { query } = req.body as { query?: string };
+    if (!query || typeof query !== "string" || query.trim().length === 0) {
+      res.status(400).json({
+        error: "Escribe una palabra o phrasal verb en inglés o español para buscar.",
+      });
+      return;
+    }
+
+    const cleanQuery = query.trim().slice(0, 120);
+    const ai = getAIClient();
+
+    const prompt = `You are an expert bilingual English-Spanish dictionary editor for adult Spanish-speaking learners.
+Look up the user's query: "${cleanQuery}" (it may be in English or in Spanish, a single word, a phrasal verb, or a common everyday expression).
+If the query is in Spanish, give the most natural everyday American English equivalent as headwordEn and translate/explain clearly.
+Return a crisp, accurate JSON dictionary entry:
+- headwordEn: canonical English word, phrasal verb, or expression.
+- partOfSpeech: grammatical category in Spanish (e.g. "verbo frasal", "verbo", "sustantivo", "adjetivo", "expresión").
+- ipa: accurate American English IPA transcription.
+- spanishApprox: phonetic approximation readable by a Spanish speaker (e.g. "fí-guior aut").
+- translationsEs: array of 1 to 3 clear Spanish meanings ordered by everyday frequency.
+- usageNoteEs: 1-2 practical sentences in Spanish for adults explaining register, separable/inseparable rules (if phrasal verb), or how natives actually use it.
+- falseFriendWarningEs: brief Spanish warning ONLY if there is a classic Spanglish/false-friend trap (otherwise empty string "").
+- examples: array of 2 realistic adult everyday English sentences with natural Spanish translations ({ en, es }).
+- relatedPhrasalVerbs: array of up to 3 related everyday English phrasal verbs or collocations (empty array if none).`;
+
+    const response = await ai.models.generateContent({
+      model: "gemini-4-hydrogen",
+      contents: prompt,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            headwordEn: { type: Type.STRING },
+            partOfSpeech: { type: Type.STRING },
+            ipa: { type: Type.STRING },
+            spanishApprox: { type: Type.STRING },
+            translationsEs: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            usageNoteEs: { type: Type.STRING },
+            falseFriendWarningEs: { type: Type.STRING },
+            examples: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  en: { type: Type.STRING },
+                  es: { type: Type.STRING },
+                },
+                required: ["en", "es"],
+              },
+            },
+            relatedPhrasalVerbs: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+          },
+          required: [
+            "headwordEn",
+            "partOfSpeech",
+            "ipa",
+            "spanishApprox",
+            "translationsEs",
+            "usageNoteEs",
+            "falseFriendWarningEs",
+            "examples",
+            "relatedPhrasalVerbs",
+          ],
+        },
+      },
+    });
+
+    const parsed = JSON.parse((response.text ?? "{}").trim());
+    res.json({
+      id: `ai-${cleanQuery.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${Date.now()}`,
+      ...parsed,
+    });
+  } catch (err: unknown) {
+    console.error("Dictionary lookup error:", err);
+    const message =
+      err instanceof Error
+        ? err.message
+        : "No se pudo consultar el diccionario en este momento.";
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post("/api/evaluate-exam-response", async (req, res) => {
+  try {
+    const {
+      month = 1,
+      level = "A1",
+      situationEs,
+      targetMeaningEs,
+      sampleAnswerEn,
+      audioBase64,
+      mimeType,
+      userText,
+    } = req.body as {
+      month?: number;
+      level?: string;
+      situationEs?: string;
+      targetMeaningEs?: string;
+      sampleAnswerEn?: string;
+      audioBase64?: string;
+      mimeType?: string;
+      userText?: string;
+    };
+
+    if (!audioBase64 && (!userText || !userText.trim())) {
+      res.status(400).json({
+        error: "Graba tu respuesta en voz alta o escríbela en inglés para calificar este punto.",
+      });
+      return;
+    }
+
+    const ai = getAIClient();
+    const promptText = `You are grading the practical speaking/translation question of the Month ${month} Exam (CEFR Level ${level}) for an adult Spanish-speaking student.
+Situation given to student: "${situationEs || ""}"
+Target meaning to convey in English: "${targetMeaningEs || ""}"
+Reference natural English answer: "${sampleAnswerEn || ""}"
+
+${
+  audioBase64
+    ? "The student answered by voice (attached audio). Transcribe what they actually said in English and grade BOTH meaning accuracy and spoken clarity."
+    : `The student answered in writing: "${userText}". Grade grammar, naturalness, and meaning accuracy.`
+}
+
+Be fair yet rigorous (passing bar is 70/100):
+- Give 80-100 if the English communicates the situation clearly, naturally, and intelligibly for level ${level}.
+- Give 70-79 if understandable with minor grammar/pronunciation slips.
+- Give 0-69 if incorrect, mostly Spanish, missing key meaning, or too unclear to pass.
+
+Return JSON:
+- transcript: exact transcription of student attempt
+- score: integer 0-100
+- passedQuestion: boolean (score >= 70)
+- feedbackEs: 1-2 crisp sentences in Spanish explaining why they passed or what failed
+- idealAnswerEn: natural adult English model answer`;
+
+    const parts: Array<
+      | { text: string }
+      | { inlineData: { mimeType: string; data: string } }
+    > = [];
+    if (audioBase64) {
+      parts.push({
+        inlineData: {
+          mimeType: mimeType || "audio/webm",
+          data: audioBase64,
+        },
+      });
+    }
+    parts.push({ text: promptText });
+
+    const response = await ai.models.generateContent({
+      model: "gemini-4-hydrogen",
+      contents: { parts },
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            transcript: { type: Type.STRING },
+            score: { type: Type.INTEGER },
+            passedQuestion: { type: Type.BOOLEAN },
+            feedbackEs: { type: Type.STRING },
+            idealAnswerEn: { type: Type.STRING },
+          },
+          required: [
+            "transcript",
+            "score",
+            "passedQuestion",
+            "feedbackEs",
+            "idealAnswerEn",
+          ],
+        },
+      },
+    });
+
+    const parsed = JSON.parse((response.text ?? "{}").trim());
+    res.json(parsed);
+  } catch (err: unknown) {
+    console.error("Exam response evaluation error:", err);
+    const message =
+      err instanceof Error
+        ? err.message
+        : "No se pudo calificar la respuesta práctica del examen.";
+    res.status(500).json({ error: message });
+  }
+});
+
 async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
 

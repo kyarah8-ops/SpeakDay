@@ -2,20 +2,27 @@ import { useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  Award,
   Check,
   CheckCircle2,
   Mic,
   RotateCcw,
   Square,
+  Trophy,
   Volume2,
+  XCircle,
 } from "lucide-react";
 import {
-  ALL_PHRASES,
   LESSON_MODULES,
   LEVEL_OVERVIEWS,
   SIX_MONTH_PLAN,
   SOUND_DRILLS,
 } from "../data/curriculum";
+import {
+  ACHIEVEMENT_MILESTONES,
+  COMMON_PHRASAL_VERBS,
+  getLearnerRank,
+} from "../data/dictionaryAndExams";
 import {
   ProgressState,
   PronunciationEvaluation,
@@ -28,6 +35,7 @@ interface ProgressViewProps {
   progress: ProgressState;
   averageAccuracy: number;
   onOpenSection: (lessonId: string) => void;
+  onOpenMonthExam: (month: 1 | 2 | 3 | 4 | 5 | 6) => void;
   onResetProgress: () => void;
 }
 
@@ -35,6 +43,7 @@ export function ProgressView({
   progress,
   averageAccuracy,
   onOpenSection,
+  onOpenMonthExam,
   onResetProgress,
 }: ProgressViewProps) {
   const [selectedDrill, setSelectedDrill] = useState<SoundDrill>(
@@ -162,21 +171,21 @@ export function ProgressView({
       {/* 4-Column KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-1">
-          <p className="text-xs text-slate-500 font-medium">Racha diaria</p>
+          <p className="text-xs text-slate-500 font-medium">Racha y constancia</p>
           <p className="font-mono text-2xl font-semibold text-slate-900 tabular-nums">
             {progress.streakDays}{" "}
             <span className="text-sm font-sans font-normal text-slate-500">
-              {progress.streakDays === 1 ? "día" : "días"}
+              {progress.streakDays === 1 ? "día" : "días"} · {progress.xp} pts
             </span>
           </p>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-1">
-          <p className="text-xs text-slate-500 font-medium">Frases practicadas</p>
+          <p className="text-xs text-slate-500 font-medium">Phrasal verbs</p>
           <p className="font-mono text-2xl font-semibold text-slate-900 tabular-nums">
-            {progress.practicedPhraseIds.length}
+            {progress.masteredPhrasalIds.length}
             <span className="text-sm font-normal text-slate-400">
-              /{ALL_PHRASES.length}
+              /{COMMON_PHRASAL_VERBS.length}
             </span>
           </p>
         </div>
@@ -190,26 +199,31 @@ export function ProgressView({
 
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-1">
           <p className="text-xs text-slate-500 font-medium">
-            Secciones completas
+            Exámenes aprobados
           </p>
           <p className="font-mono text-2xl font-semibold text-slate-900 tabular-nums">
-            {progress.completedLessonIds.length}
-            <span className="text-sm font-normal text-slate-400">
-              /{LESSON_MODULES.length}
-            </span>
+            {
+              Object.values(progress.monthlyExamResults).filter(
+                (r) => r.status === "passed"
+              ).length
+            }
+            <span className="text-sm font-normal text-slate-400">/6</span>
           </p>
         </div>
       </div>
 
-      {/* 6-Month Mastery Plan Progress */}
+      {/* 6-Month Mastery Plan & Monthly Exam Status */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h2 className="font-display text-lg font-semibold text-slate-900">
-              Ruta de 6 meses para entender y hablar inglés
+              Ruta de 6 meses y exámenes mensuales
             </h2>
             <p className="text-xs text-slate-500">
-              Mes activo: Mes {progress.activePlanMonth} de 6 · Meta de 15–20 minutos diarios
+              Mes activo: Mes {progress.activePlanMonth} de 6 · Rango actual:{" "}
+              <strong className="text-slate-700">
+                {getLearnerRank(progress.xp).titleEs}
+              </strong>
             </p>
           </div>
           <span className="font-mono text-sm font-semibold text-[#0369A1] tabular-nums">
@@ -220,30 +234,151 @@ export function ProgressView({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {SIX_MONTH_PLAN.map((m) => {
             const isCurrent = m.month === progress.activePlanMonth;
-            const isPast = m.month < progress.activePlanMonth;
+            const examRec = progress.monthlyExamResults[m.month];
+            const isPassed = examRec?.status === "passed";
+            const isFailed = examRec?.status === "failed";
             return (
               <div
                 key={m.month}
-                className={`rounded-lg border p-4 space-y-1.5 ${
-                  isCurrent
+                className={`rounded-lg border p-4 space-y-2 flex flex-col justify-between ${
+                  isFailed
+                    ? "border-red-300 bg-red-50/40"
+                    : isPassed
+                    ? "border-emerald-300 bg-emerald-50/30"
+                    : isCurrent
                     ? "border-[#0284C7] bg-[#0284C7]/5"
                     : "border-slate-200 bg-slate-50/50"
                 }`}
               >
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span className={isCurrent ? "text-[#0369A1]" : "text-slate-900"}>
-                    Mes {m.month} · Nivel {m.level}
-                  </span>
-                  <span className="text-slate-500 font-normal">
-                    {isPast ? "Superado" : isCurrent ? "En curso" : m.weeksLabel}
-                  </span>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-semibold">
+                    <span
+                      className={
+                        isFailed
+                          ? "text-[#DC2626]"
+                          : isPassed
+                          ? "text-[#059669]"
+                          : isCurrent
+                          ? "text-[#0369A1]"
+                          : "text-slate-900"
+                      }
+                    >
+                      Mes {m.month} · Nivel {m.level}
+                    </span>
+                    {isPassed ? (
+                      <span className="inline-flex items-center gap-1 text-[#059669]">
+                        <Award className="w-3.5 h-3.5" />
+                        <span className="font-mono">{examRec.score}%</span>
+                      </span>
+                    ) : isFailed ? (
+                      <span className="inline-flex items-center gap-1 text-[#DC2626]">
+                        <XCircle className="w-3.5 h-3.5" />
+                        <span className="font-mono">Reprobado {examRec.score}%</span>
+                      </span>
+                    ) : (
+                      <span className="text-slate-500 font-normal">
+                        {isCurrent ? "En curso" : m.weeksLabel}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-700 leading-relaxed">
+                    <strong>Oído:</strong> {m.listeningGoalEs}
+                  </p>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    <strong>Habla:</strong> {m.speakingGoalEs}
+                  </p>
                 </div>
-                <p className="text-xs text-slate-700 leading-relaxed">
-                  <strong>Oído:</strong> {m.listeningGoalEs}
-                </p>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  <strong>Habla:</strong> {m.speakingGoalEs}
-                </p>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenMonthExam(m.month)}
+                  className={`mt-2 w-full py-1.5 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                    isFailed
+                      ? "bg-[#DC2626] hover:bg-red-700 text-white"
+                      : isPassed
+                      ? "border border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-50"
+                      : "border border-slate-300 bg-white text-slate-800 hover:border-[#0284C7]"
+                  }`}
+                >
+                  {isFailed
+                    ? "Repetir sección y examen"
+                    : isPassed
+                    ? "Ver / repetir examen"
+                    : "Ir al examen del mes"}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Achievements & Motivation Badges */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="space-y-0.5">
+            <h2 className="font-display text-lg font-semibold text-slate-900">
+              Hitos de motivación
+            </h2>
+            <p className="text-xs text-slate-500">
+              Objetivos reales para mantener tu hábito diario durante los 6 meses.
+            </p>
+          </div>
+          <span className="font-mono text-xs text-slate-600 tabular-nums">
+            {
+              ACHIEVEMENT_MILESTONES.filter((a) =>
+                a.isUnlocked({
+                  streakDays: progress.streakDays,
+                  xp: progress.xp,
+                  masteredPhrasalsCount: progress.masteredPhrasalIds.length,
+                  passedMonthsCount: Object.values(
+                    progress.monthlyExamResults
+                  ).filter((r) => r.status === "passed").length,
+                  practicedPhrasesCount: progress.practicedPhraseIds.length,
+                })
+              ).length
+            }
+            /{ACHIEVEMENT_MILESTONES.length} desbloqueados
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {ACHIEVEMENT_MILESTONES.map((ach) => {
+            const unlocked = ach.isUnlocked({
+              streakDays: progress.streakDays,
+              xp: progress.xp,
+              masteredPhrasalsCount: progress.masteredPhrasalIds.length,
+              passedMonthsCount: Object.values(
+                progress.monthlyExamResults
+              ).filter((r) => r.status === "passed").length,
+              practicedPhrasesCount: progress.practicedPhraseIds.length,
+            });
+            return (
+              <div
+                key={ach.id}
+                className={`rounded-lg border p-4 flex items-start gap-3 ${
+                  unlocked
+                    ? "bg-sky-50/50 border-[#0284C7]/40"
+                    : "bg-slate-50/70 border-slate-200 opacity-75"
+                }`}
+              >
+                <Trophy
+                  className={`w-5 h-5 shrink-0 mt-0.5 ${
+                    unlocked ? "text-[#0284C7]" : "text-slate-400"
+                  }`}
+                />
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="font-semibold text-slate-900">
+                      {ach.titleEs}
+                    </span>
+                    <span className="text-slate-500">
+                      · {unlocked ? "Logrado" : ach.targetLabelEs}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 leading-snug">
+                    {ach.descriptionEs}
+                  </p>
+                </div>
               </div>
             );
           })}
@@ -314,6 +449,9 @@ export function ProgressView({
                     const secCompleted = progress.completedLessonIds.includes(
                       sec.id
                     );
+                    const secFailed = progress.failedSectionIds.includes(
+                      sec.id
+                    );
                     const secPracticed = sec.phrases.filter((p) =>
                       progress.practicedPhraseIds.includes(p.id)
                     ).length;
@@ -338,12 +476,17 @@ export function ProgressView({
                             <span className="text-xs font-semibold text-slate-700">
                               {sec.sectionCode}
                             </span>
-                            {secCompleted && (
+                            {secFailed ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#DC2626]">
+                                <AlertTriangle className="w-3 h-3" />
+                                <span>Reprobada</span>
+                              </span>
+                            ) : secCompleted ? (
                               <Check
                                 className="w-3.5 h-3.5 text-[#059669]"
-                                aria-label="Completada"
+                                aria-label="Aprobada"
                               />
-                            )}
+                            ) : null}
                           </div>
                           <p className="text-sm font-medium text-slate-900 truncate">
                             {sec.titleEs}
@@ -357,9 +500,19 @@ export function ProgressView({
                         <button
                           type="button"
                           onClick={() => onOpenSection(sec.id)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 hover:border-[#0284C7] hover:bg-slate-50 text-xs font-semibold text-slate-800 shrink-0 cursor-pointer whitespace-nowrap"
+                          className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border text-xs font-semibold shrink-0 cursor-pointer whitespace-nowrap ${
+                            secFailed
+                              ? "border-red-300 bg-red-50 text-[#DC2626] hover:bg-red-100"
+                              : "border-slate-200 hover:border-[#0284C7] hover:bg-slate-50 text-slate-800"
+                          }`}
                         >
-                          <span>{secCompleted ? "Repasar" : "Practicar"}</span>
+                          <span>
+                            {secFailed
+                              ? "Repetir"
+                              : secCompleted
+                              ? "Repasar"
+                              : "Practicar"}
+                          </span>
                           <ArrowRight className="w-3.5 h-3.5" />
                         </button>
                       </div>
