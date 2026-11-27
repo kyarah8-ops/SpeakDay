@@ -29,6 +29,88 @@ function getAIClient(): GoogleGenAI {
   });
 }
 
+function isTransientError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  return /503|UNAVAILABLE|high demand|overloaded|429|RESOURCE_EXHAUSTED|500|INTERNAL|ETIMEDOUT|ECONNRESET|fetch failed/i.test(
+    raw
+  );
+}
+
+function formatGeminiError(err: unknown, fallbackEs: string): {
+  status: number;
+  message: string;
+} {
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+
+  if (/GEMINI_API_KEY/i.test(raw)) {
+    return { status: 500, message: raw };
+  }
+  if (/API_KEY_INVALID|PERMISSION_DENIED|403|401/i.test(raw)) {
+    return {
+      status: 403,
+      message:
+        "Tu clave GEMINI_API_KEY no tiene permisos o es inválida. Verifícala en las variables de entorno del servidor.",
+    };
+  }
+  if (/503|UNAVAILABLE|high demand|overloaded/i.test(raw)) {
+    return {
+      status: 503,
+      message:
+        "El servicio de voz e inteligencia artificial tiene alta demanda en este instante. Intenta de nuevo en unos segundos.",
+    };
+  }
+  if (/429|RESOURCE_EXHAUSTED|quota/i.test(raw)) {
+    return {
+      status: 429,
+      message:
+        "Se alcanzó temporalmente el límite de consultas por minuto de tu API key. Espera unos segundos y vuelve a intentar.",
+    };
+  }
+
+  return { status: 500, message: fallbackEs };
+}
+
+async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+type GenerateContentParams = Parameters<GoogleGenAI["models"]["generateContent"]>[0];
+
+async function generateContentWithRetry(
+  ai: GoogleGenAI,
+  params: GenerateContentParams,
+  fallbackModels: string[] = []
+) {
+  const modelsToTry = [params.model, ...fallbackModels];
+  let lastError: unknown;
+
+  for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
+    const model = modelsToTry[mIdx];
+    const maxAttempts = mIdx === 0 ? 2 : 1;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await ai.models.generateContent({
+          ...params,
+          model,
+        });
+      } catch (err) {
+        lastError = err;
+        if (!isTransientError(err)) {
+          throw err;
+        }
+        const hasMoreRetries =
+          attempt < maxAttempts || mIdx < modelsToTry.length - 1;
+        if (hasMoreRetries) {
+          await sleep(attempt === 1 ? 650 : 1400);
+        }
+      }
+    }
+  }
+
+  throw lastError;
+}
+
 // Simple in-memory cache for TTS audio clips (max 120 entries)
 const ttsCache = new Map<string, string>();
 
@@ -61,30 +143,34 @@ app.post("/api/tts", async (req, res) => {
         ? "Clear, warm, slightly slower and well-articulated American English for a language learner"
         : "Natural, warm, conversational everyday American English";
 
-    const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash-lite-tts",
-      contents: [
-        {
-          role: "user",
-          parts: [
-            {
-              text: cleanText,
-              speechMetadata: {
-                style: styleInstruction,
+    const response = await generateContentWithRetry(
+      ai,
+      {
+        model: "gemini-3.8-flash-lite-tts",
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: cleanText,
+                speechMetadata: {
+                  style: styleInstruction,
+                },
               },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: validVoice },
             },
-          ],
-        },
-      ],
-      config: {
-        responseModalities: ["AUDIO"],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: validVoice },
           },
         },
       },
-    });
+      ["gemini-3.8-flash-tts"]
+    );
 
     const base64Audio =
       response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
@@ -105,9 +191,11 @@ app.post("/api/tts", async (req, res) => {
     res.json({ audioBase64: base64Audio, mimeType: "audio/wav", cached: false });
   } catch (err: unknown) {
     console.error("TTS error:", err);
-    const message =
-      err instanceof Error ? err.message : "Error al generar audio nativo.";
-    res.status(500).json({ error: message });
+    const { status, message } = formatGeminiError(
+      err,
+      "Error al generar audio nativo."
+    );
+    res.status(status).json({ error: message });
   }
 });
 
@@ -149,67 +237,71 @@ Evaluate their actual spoken audio with the clarity and respect appropriate for 
 5. Give concise, practical private-tutor coaching in Spanish (max 2 clear sentences, using respectful adult 'tú' tone) explaining rhythm, word stress, linking, or specific articulatory placement.
 6. Give a short 4-8 word Spanish label for the key sound to focus on next.`;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: mimeType || "audio/webm",
-              data: audioBase64,
-            },
-          },
-          { text: prompt },
-        ],
-      },
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            transcript: { type: Type.STRING },
-            accuracy: { type: Type.INTEGER },
-            status: {
-              type: Type.STRING,
-              enum: ["excellent", "good", "needs_practice"],
-            },
-            wordScores: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  word: { type: Type.STRING },
-                  matched: { type: Type.BOOLEAN },
-                  tip: { type: Type.STRING },
-                },
-                required: ["word", "matched", "tip"],
+    const response = await generateContentWithRetry(
+      ai,
+      {
+        model: "gemini-4-hydrogen",
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: mimeType || "audio/webm",
+                data: audioBase64,
               },
             },
-            feedbackEs: { type: Type.STRING },
-            soundFocus: { type: Type.STRING },
-          },
-          required: [
-            "transcript",
-            "accuracy",
-            "status",
-            "wordScores",
-            "feedbackEs",
-            "soundFocus",
+            { text: prompt },
           ],
         },
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              transcript: { type: Type.STRING },
+              accuracy: { type: Type.INTEGER },
+              status: {
+                type: Type.STRING,
+                enum: ["excellent", "good", "needs_practice"],
+              },
+              wordScores: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    word: { type: Type.STRING },
+                    matched: { type: Type.BOOLEAN },
+                    tip: { type: Type.STRING },
+                  },
+                  required: ["word", "matched", "tip"],
+                },
+              },
+              feedbackEs: { type: Type.STRING },
+              soundFocus: { type: Type.STRING },
+            },
+            required: [
+              "transcript",
+              "accuracy",
+              "status",
+              "wordScores",
+              "feedbackEs",
+              "soundFocus",
+            ],
+          },
+        },
       },
-    });
+      ["gemini-3.1-flash-lite"]
+    );
 
     const rawText = (response.text ?? "{}").trim();
     const parsed = JSON.parse(rawText);
     res.json(parsed);
   } catch (err: unknown) {
     console.error("Evaluate pronunciation error:", err);
-    const message =
-      err instanceof Error
-        ? err.message
-        : "No se pudo analizar tu grabación de voz.";
-    res.status(500).json({ error: message });
+    const { status, message } = formatGeminiError(
+      err,
+      "No se pudo analizar tu grabación de voz."
+    );
+    res.status(status).json({ error: message });
   }
 });
 
@@ -310,100 +402,104 @@ Return a JSON object with:
     }
     parts.push({ text: promptText });
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: { parts },
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            userTranscript: { type: Type.STRING },
-            teacherSpokenScript: { type: Type.STRING },
-            teacherReplyEs: { type: Type.STRING },
-            translationCorrection: {
-              type: Type.OBJECT,
-              properties: {
-                hasIssue: { type: Type.BOOLEAN },
-                statusLabelEs: { type: Type.STRING },
-                userMeaningOrAttempt: { type: Type.STRING },
-                naturalEnglish: { type: Type.STRING },
-                naturalSpanish: { type: Type.STRING },
-                explanationEs: { type: Type.STRING },
-              },
-              required: [
-                "hasIssue",
-                "statusLabelEs",
-                "userMeaningOrAttempt",
-                "naturalEnglish",
-                "naturalSpanish",
-                "explanationEs",
-              ],
-            },
-            pronunciationCorrection: {
-              type: Type.OBJECT,
-              properties: {
-                evaluatedFromAudio: { type: Type.BOOLEAN },
-                accuracy: { type: Type.INTEGER },
-                status: {
-                  type: Type.STRING,
-                  enum: ["excellent", "good", "needs_practice"],
+    const response = await generateContentWithRetry(
+      ai,
+      {
+        model: "gemini-4-hydrogen",
+        contents: { parts },
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              userTranscript: { type: Type.STRING },
+              teacherSpokenScript: { type: Type.STRING },
+              teacherReplyEs: { type: Type.STRING },
+              translationCorrection: {
+                type: Type.OBJECT,
+                properties: {
+                  hasIssue: { type: Type.BOOLEAN },
+                  statusLabelEs: { type: Type.STRING },
+                  userMeaningOrAttempt: { type: Type.STRING },
+                  naturalEnglish: { type: Type.STRING },
+                  naturalSpanish: { type: Type.STRING },
+                  explanationEs: { type: Type.STRING },
                 },
-                phoneticIpa: { type: Type.STRING },
-                wordScores: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      word: { type: Type.STRING },
-                      matched: { type: Type.BOOLEAN },
-                      tip: { type: Type.STRING },
-                    },
-                    required: ["word", "matched", "tip"],
+                required: [
+                  "hasIssue",
+                  "statusLabelEs",
+                  "userMeaningOrAttempt",
+                  "naturalEnglish",
+                  "naturalSpanish",
+                  "explanationEs",
+                ],
+              },
+              pronunciationCorrection: {
+                type: Type.OBJECT,
+                properties: {
+                  evaluatedFromAudio: { type: Type.BOOLEAN },
+                  accuracy: { type: Type.INTEGER },
+                  status: {
+                    type: Type.STRING,
+                    enum: ["excellent", "good", "needs_practice"],
                   },
+                  phoneticIpa: { type: Type.STRING },
+                  wordScores: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        word: { type: Type.STRING },
+                        matched: { type: Type.BOOLEAN },
+                        tip: { type: Type.STRING },
+                      },
+                      required: ["word", "matched", "tip"],
+                    },
+                  },
+                  articulatoryTipEs: { type: Type.STRING },
                 },
-                articulatoryTipEs: { type: Type.STRING },
+                required: [
+                  "evaluatedFromAudio",
+                  "accuracy",
+                  "status",
+                  "phoneticIpa",
+                  "wordScores",
+                  "articulatoryTipEs",
+                ],
               },
-              required: [
-                "evaluatedFromAudio",
-                "accuracy",
-                "status",
-                "phoneticIpa",
-                "wordScores",
-                "articulatoryTipEs",
-              ],
-            },
-            nextExercisePrompt: {
-              type: Type.OBJECT,
-              properties: {
-                promptEs: { type: Type.STRING },
-                promptEn: { type: Type.STRING },
-                hintEs: { type: Type.STRING },
+              nextExercisePrompt: {
+                type: Type.OBJECT,
+                properties: {
+                  promptEs: { type: Type.STRING },
+                  promptEn: { type: Type.STRING },
+                  hintEs: { type: Type.STRING },
+                },
+                required: ["promptEs", "promptEn", "hintEs"],
               },
-              required: ["promptEs", "promptEn", "hintEs"],
             },
+            required: [
+              "userTranscript",
+              "teacherSpokenScript",
+              "teacherReplyEs",
+              "translationCorrection",
+              "pronunciationCorrection",
+              "nextExercisePrompt",
+            ],
           },
-          required: [
-            "userTranscript",
-            "teacherSpokenScript",
-            "teacherReplyEs",
-            "translationCorrection",
-            "pronunciationCorrection",
-            "nextExercisePrompt",
-          ],
         },
       },
-    });
+      ["gemini-3.1-flash-lite"]
+    );
 
     const parsed = JSON.parse((response.text ?? "{}").trim());
     res.json(parsed);
   } catch (err: unknown) {
     console.error("Tutor session error:", err);
-    const message =
-      err instanceof Error
-        ? err.message
-        : "No se pudo conectar con tu profesora privada.";
-    res.status(500).json({ error: message });
+    const { status, message } = formatGeminiError(
+      err,
+      "No se pudo conectar con tu profesora privada."
+    );
+    res.status(status).json({ error: message });
   }
 });
 
@@ -468,45 +564,49 @@ Also provide:
     }
     parts.push({ text: promptText });
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: { parts },
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            userTranscript: { type: Type.STRING },
-            replyEn: { type: Type.STRING },
-            replyEs: { type: Type.STRING },
-            tipEs: { type: Type.STRING },
-            naturalAlternativeEn: { type: Type.STRING },
-            suggestedNextReplies: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
+    const response = await generateContentWithRetry(
+      ai,
+      {
+        model: "gemini-4-hydrogen",
+        contents: { parts },
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              userTranscript: { type: Type.STRING },
+              replyEn: { type: Type.STRING },
+              replyEs: { type: Type.STRING },
+              tipEs: { type: Type.STRING },
+              naturalAlternativeEn: { type: Type.STRING },
+              suggestedNextReplies: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
             },
+            required: [
+              "userTranscript",
+              "replyEn",
+              "replyEs",
+              "tipEs",
+              "naturalAlternativeEn",
+              "suggestedNextReplies",
+            ],
           },
-          required: [
-            "userTranscript",
-            "replyEn",
-            "replyEs",
-            "tipEs",
-            "naturalAlternativeEn",
-            "suggestedNextReplies",
-          ],
         },
       },
-    });
+      ["gemini-3.1-flash-lite"]
+    );
 
     const parsed = JSON.parse((response.text ?? "{}").trim());
     res.json(parsed);
   } catch (err: unknown) {
     console.error("Conversation turn error:", err);
-    const message =
-      err instanceof Error
-        ? err.message
-        : "No se pudo procesar tu turno de conversación.";
-    res.status(500).json({ error: message });
+    const { status, message } = formatGeminiError(
+      err,
+      "No se pudo procesar tu turno de conversación."
+    );
+    res.status(status).json({ error: message });
   }
 });
 
@@ -537,54 +637,58 @@ Return a crisp, accurate JSON dictionary entry:
 - examples: array of 2 realistic adult everyday English sentences with natural Spanish translations ({ en, es }).
 - relatedPhrasalVerbs: array of up to 3 related everyday English phrasal verbs or collocations (empty array if none).`;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            headwordEn: { type: Type.STRING },
-            partOfSpeech: { type: Type.STRING },
-            ipa: { type: Type.STRING },
-            spanishApprox: { type: Type.STRING },
-            translationsEs: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            usageNoteEs: { type: Type.STRING },
-            falseFriendWarningEs: { type: Type.STRING },
-            examples: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  en: { type: Type.STRING },
-                  es: { type: Type.STRING },
+    const response = await generateContentWithRetry(
+      ai,
+      {
+        model: "gemini-4-hydrogen",
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              headwordEn: { type: Type.STRING },
+              partOfSpeech: { type: Type.STRING },
+              ipa: { type: Type.STRING },
+              spanishApprox: { type: Type.STRING },
+              translationsEs: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              usageNoteEs: { type: Type.STRING },
+              falseFriendWarningEs: { type: Type.STRING },
+              examples: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    en: { type: Type.STRING },
+                    es: { type: Type.STRING },
+                  },
+                  required: ["en", "es"],
                 },
-                required: ["en", "es"],
+              },
+              relatedPhrasalVerbs: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
               },
             },
-            relatedPhrasalVerbs: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
+            required: [
+              "headwordEn",
+              "partOfSpeech",
+              "ipa",
+              "spanishApprox",
+              "translationsEs",
+              "usageNoteEs",
+              "falseFriendWarningEs",
+              "examples",
+              "relatedPhrasalVerbs",
+            ],
           },
-          required: [
-            "headwordEn",
-            "partOfSpeech",
-            "ipa",
-            "spanishApprox",
-            "translationsEs",
-            "usageNoteEs",
-            "falseFriendWarningEs",
-            "examples",
-            "relatedPhrasalVerbs",
-          ],
         },
       },
-    });
+      ["gemini-3.1-flash-lite"]
+    );
 
     const parsed = JSON.parse((response.text ?? "{}").trim());
     res.json({
@@ -593,11 +697,11 @@ Return a crisp, accurate JSON dictionary entry:
     });
   } catch (err: unknown) {
     console.error("Dictionary lookup error:", err);
-    const message =
-      err instanceof Error
-        ? err.message
-        : "No se pudo consultar el diccionario en este momento.";
-    res.status(500).json({ error: message });
+    const { status, message } = formatGeminiError(
+      err,
+      "No se pudo consultar el diccionario en este momento."
+    );
+    res.status(status).json({ error: message });
   }
 });
 
@@ -668,40 +772,44 @@ Return JSON:
     }
     parts.push({ text: promptText });
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: { parts },
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            transcript: { type: Type.STRING },
-            score: { type: Type.INTEGER },
-            passedQuestion: { type: Type.BOOLEAN },
-            feedbackEs: { type: Type.STRING },
-            idealAnswerEn: { type: Type.STRING },
+    const response = await generateContentWithRetry(
+      ai,
+      {
+        model: "gemini-4-hydrogen",
+        contents: { parts },
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              transcript: { type: Type.STRING },
+              score: { type: Type.INTEGER },
+              passedQuestion: { type: Type.BOOLEAN },
+              feedbackEs: { type: Type.STRING },
+              idealAnswerEn: { type: Type.STRING },
+            },
+            required: [
+              "transcript",
+              "score",
+              "passedQuestion",
+              "feedbackEs",
+              "idealAnswerEn",
+            ],
           },
-          required: [
-            "transcript",
-            "score",
-            "passedQuestion",
-            "feedbackEs",
-            "idealAnswerEn",
-          ],
         },
       },
-    });
+      ["gemini-3.1-flash-lite"]
+    );
 
     const parsed = JSON.parse((response.text ?? "{}").trim());
     res.json(parsed);
   } catch (err: unknown) {
     console.error("Exam response evaluation error:", err);
-    const message =
-      err instanceof Error
-        ? err.message
-        : "No se pudo calificar la respuesta práctica del examen.";
-    res.status(500).json({ error: message });
+    const { status, message } = formatGeminiError(
+      err,
+      "No se pudo calificar la respuesta práctica del examen."
+    );
+    res.status(status).json({ error: message });
   }
 });
 
