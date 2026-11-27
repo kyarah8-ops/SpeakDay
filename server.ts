@@ -1,0 +1,536 @@
+import dotenv from "dotenv";
+import express from "express";
+import path from "path";
+import { fileURLToPath } from "url";
+import { GoogleGenAI, Type } from "@google/genai";
+
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+app.use(express.json({ limit: "15mb" }));
+
+function getAIClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
+    throw new Error(
+      "No se encontró la clave GEMINI_API_KEY. Verifica la configuración en Settings > Secrets."
+    );
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        "User-Agent": "aistudio-build",
+      },
+    },
+  });
+}
+
+// Simple in-memory cache for TTS audio clips (max 120 entries)
+const ttsCache = new Map<string, string>();
+
+app.post("/api/tts", async (req, res) => {
+  try {
+    const { text, speed = "normal", voice = "Kore" } = req.body as {
+      text?: string;
+      speed?: "normal" | "slow";
+      voice?: "Kore" | "Puck" | "Zephyr";
+    };
+
+    if (!text || typeof text !== "string" || text.trim().length === 0) {
+      res.status(400).json({ error: "Se requiere texto en inglés para generar audio." });
+      return;
+    }
+
+    const cleanText = text.trim().slice(0, 400);
+    const validVoice = ["Kore", "Puck", "Zephyr"].includes(voice) ? voice : "Kore";
+    const cacheKey = `${validVoice}:${speed}:${cleanText}`;
+
+    const cached = ttsCache.get(cacheKey);
+    if (cached) {
+      res.json({ audioBase64: cached, mimeType: "audio/wav", cached: true });
+      return;
+    }
+
+    const ai = getAIClient();
+    const styleInstruction =
+      speed === "slow"
+        ? "Clear, warm, slightly slower and well-articulated American English for a language learner"
+        : "Natural, warm, conversational everyday American English";
+
+    const response = await ai.models.generateContent({
+      model: "gemini-3.8-flash-lite-tts",
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: cleanText,
+              speechMetadata: {
+                style: styleInstruction,
+              },
+            },
+          ],
+        },
+      ],
+      config: {
+        responseModalities: ["AUDIO"],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: validVoice },
+          },
+        },
+      },
+    });
+
+    const base64Audio =
+      response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+
+    if (!base64Audio) {
+      res.status(502).json({
+        error: "No se pudo generar el audio de voz nativa en este momento.",
+      });
+      return;
+    }
+
+    if (ttsCache.size >= 120) {
+      const firstKey = ttsCache.keys().next().value;
+      if (firstKey) ttsCache.delete(firstKey);
+    }
+    ttsCache.set(cacheKey, base64Audio);
+
+    res.json({ audioBase64: base64Audio, mimeType: "audio/wav", cached: false });
+  } catch (err: unknown) {
+    console.error("TTS error:", err);
+    const message =
+      err instanceof Error ? err.message : "Error al generar audio nativo.";
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post("/api/evaluate-pronunciation", async (req, res) => {
+  try {
+    const {
+      audioBase64,
+      mimeType,
+      targetPhrase,
+      phoneticGuide,
+      studentLevel = "A2",
+    } = req.body as {
+      audioBase64?: string;
+      mimeType?: string;
+      targetPhrase?: string;
+      phoneticGuide?: string;
+      studentLevel?: string;
+    };
+
+    if (!audioBase64 || !targetPhrase) {
+      res.status(400).json({
+        error: "Falta el audio grabado o la frase objetivo para evaluar.",
+      });
+      return;
+    }
+
+    const ai = getAIClient();
+
+    const prompt = `You are a private 1-on-1 English pronunciation tutor teaching an adult Spanish-speaking student (current level: ${studentLevel}).
+Listen carefully to the student's audio recording attempting to say this everyday English phrase:
+Target phrase: "${targetPhrase}"
+Phonetic focus guide: "${phoneticGuide || ""}"
+
+Evaluate their actual spoken audio with the clarity and respect appropriate for an adult learner:
+1. Transcribe accurately what you actually hear in the recording (if silence or unintelligible noise, state that clearly).
+2. Score overall pronunciation clarity & accuracy from 0 to 100.
+3. Classify status: "excellent" (85-100), "good" (65-84), or "needs_practice" (0-64).
+4. Break down each word in the target phrase in exact order with matched (true/false) and a concise Spanish phonetic tip if a word needs adjustment (or empty string if pronounced clearly).
+5. Give concise, practical private-tutor coaching in Spanish (max 2 clear sentences, using respectful adult 'tú' tone) explaining rhythm, word stress, linking, or specific articulatory placement.
+6. Give a short 4-8 word Spanish label for the key sound to focus on next.`;
+
+    const response = await ai.models.generateContent({
+      model: "gemini-4-hydrogen",
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType: mimeType || "audio/webm",
+              data: audioBase64,
+            },
+          },
+          { text: prompt },
+        ],
+      },
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            transcript: { type: Type.STRING },
+            accuracy: { type: Type.INTEGER },
+            status: {
+              type: Type.STRING,
+              enum: ["excellent", "good", "needs_practice"],
+            },
+            wordScores: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  word: { type: Type.STRING },
+                  matched: { type: Type.BOOLEAN },
+                  tip: { type: Type.STRING },
+                },
+                required: ["word", "matched", "tip"],
+              },
+            },
+            feedbackEs: { type: Type.STRING },
+            soundFocus: { type: Type.STRING },
+          },
+          required: [
+            "transcript",
+            "accuracy",
+            "status",
+            "wordScores",
+            "feedbackEs",
+            "soundFocus",
+          ],
+        },
+      },
+    });
+
+    const rawText = (response.text ?? "{}").trim();
+    const parsed = JSON.parse(rawText);
+    res.json(parsed);
+  } catch (err: unknown) {
+    console.error("Evaluate pronunciation error:", err);
+    const message =
+      err instanceof Error
+        ? err.message
+        : "No se pudo analizar tu grabación de voz.";
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post("/api/tutor-session", async (req, res) => {
+  try {
+    const {
+      mode = "comprehensive",
+      studentLevel = "A2",
+      history = [],
+      audioBase64,
+      mimeType,
+      userText,
+      expectedPromptEn,
+      expectedPromptEs,
+    } = req.body as {
+      mode?: "comprehensive" | "translation" | "conversation";
+      studentLevel?: string;
+      history?: Array<{ role: "tutor" | "student"; text: string }>;
+      audioBase64?: string;
+      mimeType?: string;
+      userText?: string;
+      expectedPromptEn?: string;
+      expectedPromptEs?: string;
+    };
+
+    if (!audioBase64 && (!userText || !userText.trim())) {
+      res.status(400).json({
+        error: "Envía tu voz o escribe algo para que la profesora pueda escucharte y corregirte.",
+      });
+      return;
+    }
+
+    const ai = getAIClient();
+
+    const historySummary = (history || [])
+      .slice(-6)
+      .map((m) => `${m.role === "tutor" ? "Teacher Claire" : "Student"}: ${m.text}`)
+      .join("\n");
+
+    const modeInstruction =
+      mode === "translation"
+        ? "Focus strongly on Spanish-to-English translation accuracy. If the student spoke in Spanish or translated the Spanish prompt into English, evaluate how accurately and naturally they conveyed the meaning in adult English, catching false friends, preposition errors, and literal Spanish phrasing."
+        : mode === "conversation"
+        ? "Run a natural 1-on-1 adult spoken English conversation while actively listening for any translation slips (Spanglish/literal phrasing) AND pronunciation mistakes, giving warm concise corrections before advancing the dialogue."
+        : "Act as a live private English teacher conducting a balanced speaking class: listen carefully to the student's spoken or written attempt, correct BOTH their translation/meaning accuracy and their English pronunciation, then naturally speak your response and guide the next short exercise.";
+
+    const promptText = `You are Claire, a warm, experienced private English teacher leading a live 1-on-1 spoken class for an adult Spanish-speaking student (CEFR level: ${studentLevel}).
+Class focus: ${mode}
+Instructions: ${modeInstruction}
+
+${expectedPromptEn ? `Current class target/question in English: "${expectedPromptEn}"` : ""}
+${expectedPromptEs ? `Spanish meaning / prompt given to student: "${expectedPromptEs}"` : ""}
+
+Recent class transcript:
+${historySummary || "(Opening of live class)"}
+
+${
+  audioBase64
+    ? "The student just spoke into the microphone (attached audio). They may have spoken in English, Spanish, or a mix. First transcribe accurately what you hear in userTranscript."
+    : `The student typed: "${userText}". Use that exact text as userTranscript.`
+}
+
+Return a JSON object with:
+1. userTranscript: Exact transcription of what the student said or typed.
+2. teacherSpokenScript: Natural, conversational 1-3 sentence spoken response from Teacher Claire to be read aloud via TTS. Speak primarily in warm clear Spanish when explaining a correction, seamlessly inserting the key English phrase naturally, and end with your next short English prompt or question so the live class keeps flowing! Keep it under 45 words total so spoken playback feels crisp and live.
+3. teacherReplyEs: Concise written explanation in Spanish (1-2 sentences) summarizing your main advice for the whiteboard.
+4. translationCorrection:
+   - hasIssue: boolean (true if there is a translation mistake, Spanglish/literal phrasing, wrong register, or if they spoke in Spanish and need the English translation).
+   - statusLabelEs: short label like "Traducción natural" or "Ajuste de traducción" or "En inglés se dice así".
+   - userMeaningOrAttempt: what the student meant or attempted.
+   - naturalEnglish: the most natural, authentic adult English sentence for level ${studentLevel}.
+   - naturalSpanish: accurate Spanish meaning of naturalEnglish.
+   - explanationEs: 1-2 crisp sentences in Spanish explaining the translation nuance, false friend, or better word choice.
+5. pronunciationCorrection:
+   - evaluatedFromAudio: boolean (${audioBase64 ? "true" : "false"}).
+   - accuracy: integer 0-100 (evaluate actual spoken English clarity if audio was provided; if the student spoke only Spanish or typed text, set to 0 and explain in articulatoryTipEs).
+   - status: "excellent" (85-100), "good" (65-84), or "needs_practice" (0-64).
+   - phoneticIpa: IPA transcription of naturalEnglish.
+   - wordScores: array breaking down EVERY word of naturalEnglish (or the student's English words if practicing freely) in order: { word, matched: boolean, tip: brief Spanish tip if mispronounced or tricky, else "" }.
+   - articulatoryTipEs: 1-2 clear Spanish sentences explaining mouth/tongue placement, linking, or stress for naturalEnglish (based on what you heard in audio, or key phonetic traps if text-only).
+6. nextExercisePrompt:
+   - promptEs: short Spanish cue for what the student should try next (e.g. "Ahora intenta responder en inglés:" or "Traduce y dilo en voz alta:").
+   - promptEn: 1 short, natural everyday English question or model sentence for the next turn at level ${studentLevel}.
+   - hintEs: short Spanish hint or starting words to help them respond.`;
+
+    const parts: Array<
+      | { text: string }
+      | { inlineData: { mimeType: string; data: string } }
+    > = [];
+
+    if (audioBase64) {
+      parts.push({
+        inlineData: {
+          mimeType: mimeType || "audio/webm",
+          data: audioBase64,
+        },
+      });
+    }
+    parts.push({ text: promptText });
+
+    const response = await ai.models.generateContent({
+      model: "gemini-4-hydrogen",
+      contents: { parts },
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            userTranscript: { type: Type.STRING },
+            teacherSpokenScript: { type: Type.STRING },
+            teacherReplyEs: { type: Type.STRING },
+            translationCorrection: {
+              type: Type.OBJECT,
+              properties: {
+                hasIssue: { type: Type.BOOLEAN },
+                statusLabelEs: { type: Type.STRING },
+                userMeaningOrAttempt: { type: Type.STRING },
+                naturalEnglish: { type: Type.STRING },
+                naturalSpanish: { type: Type.STRING },
+                explanationEs: { type: Type.STRING },
+              },
+              required: [
+                "hasIssue",
+                "statusLabelEs",
+                "userMeaningOrAttempt",
+                "naturalEnglish",
+                "naturalSpanish",
+                "explanationEs",
+              ],
+            },
+            pronunciationCorrection: {
+              type: Type.OBJECT,
+              properties: {
+                evaluatedFromAudio: { type: Type.BOOLEAN },
+                accuracy: { type: Type.INTEGER },
+                status: {
+                  type: Type.STRING,
+                  enum: ["excellent", "good", "needs_practice"],
+                },
+                phoneticIpa: { type: Type.STRING },
+                wordScores: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      word: { type: Type.STRING },
+                      matched: { type: Type.BOOLEAN },
+                      tip: { type: Type.STRING },
+                    },
+                    required: ["word", "matched", "tip"],
+                  },
+                },
+                articulatoryTipEs: { type: Type.STRING },
+              },
+              required: [
+                "evaluatedFromAudio",
+                "accuracy",
+                "status",
+                "phoneticIpa",
+                "wordScores",
+                "articulatoryTipEs",
+              ],
+            },
+            nextExercisePrompt: {
+              type: Type.OBJECT,
+              properties: {
+                promptEs: { type: Type.STRING },
+                promptEn: { type: Type.STRING },
+                hintEs: { type: Type.STRING },
+              },
+              required: ["promptEs", "promptEn", "hintEs"],
+            },
+          },
+          required: [
+            "userTranscript",
+            "teacherSpokenScript",
+            "teacherReplyEs",
+            "translationCorrection",
+            "pronunciationCorrection",
+            "nextExercisePrompt",
+          ],
+        },
+      },
+    });
+
+    const parsed = JSON.parse((response.text ?? "{}").trim());
+    res.json(parsed);
+  } catch (err: unknown) {
+    console.error("Tutor session error:", err);
+    const message =
+      err instanceof Error
+        ? err.message
+        : "No se pudo conectar con tu profesora privada.";
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post("/api/conversation-turn", async (req, res) => {
+  try {
+    const {
+      scenarioTitle,
+      partnerRole,
+      history,
+      audioBase64,
+      mimeType,
+      userText,
+    } = req.body as {
+      scenarioTitle: string;
+      partnerRole: string;
+      history: Array<{ speaker: "partner" | "user"; text: string }>;
+      audioBase64?: string;
+      mimeType?: string;
+      userText?: string;
+    };
+
+    if (!audioBase64 && !userText) {
+      res.status(400).json({ error: "Envía tu voz o un mensaje para continuar." });
+      return;
+    }
+
+    const ai = getAIClient();
+
+    const historyLines = (history || [])
+      .map((m) => `${m.speaker === "partner" ? partnerRole : "Learner"}: ${m.text}`)
+      .join("\n");
+
+    const promptText = `You are playing the role of "${partnerRole}" in a short, everyday English speaking practice scenario: "${scenarioTitle}".
+Conversation so far:
+${historyLines}
+
+${
+  audioBase64
+    ? "The learner just responded with the attached audio clip. First transcribe their spoken English accurately in userTranscript."
+    : `The learner responded: "${userText}". Copy that as userTranscript.`
+}
+
+Respond naturally as "${partnerRole}" in 1-2 short, realistic everyday English sentences (replyEn) that keep the conversation flowing naturally (and gently wrap up if 4+ turns have passed).
+Also provide:
+- replyEs: accurate Spanish translation of replyEn.
+- tipEs: 1 concise sentence in Spanish giving constructive feedback on how natural the learner's response sounded or a quick pronunciation/phrasing tip.
+- naturalAlternativeEn: a slightly more idiomatic everyday English alternative to what the learner said (or empty string if their response was already very natural).
+- suggestedNextReplies: 2 short natural English phrases the learner could say next in this situation.`;
+
+    const parts: Array<
+      | { text: string }
+      | { inlineData: { mimeType: string; data: string } }
+    > = [];
+
+    if (audioBase64) {
+      parts.push({
+        inlineData: {
+          mimeType: mimeType || "audio/webm",
+          data: audioBase64,
+        },
+      });
+    }
+    parts.push({ text: promptText });
+
+    const response = await ai.models.generateContent({
+      model: "gemini-4-hydrogen",
+      contents: { parts },
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            userTranscript: { type: Type.STRING },
+            replyEn: { type: Type.STRING },
+            replyEs: { type: Type.STRING },
+            tipEs: { type: Type.STRING },
+            naturalAlternativeEn: { type: Type.STRING },
+            suggestedNextReplies: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+          },
+          required: [
+            "userTranscript",
+            "replyEn",
+            "replyEs",
+            "tipEs",
+            "naturalAlternativeEn",
+            "suggestedNextReplies",
+          ],
+        },
+      },
+    });
+
+    const parsed = JSON.parse((response.text ?? "{}").trim());
+    res.json(parsed);
+  } catch (err: unknown) {
+    console.error("Conversation turn error:", err);
+    const message =
+      err instanceof Error
+        ? err.message
+        : "No se pudo procesar tu turno de conversación.";
+    res.status(500).json({ error: message });
+  }
+});
+
+async function startServer() {
+  const PORT = Number(process.env.PORT) || 3000;
+
+  if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, "dist");
+    app.use(express.static(distPath));
+    app.get("*", (_req, res) => {
+      res.sendFile(path.join(distPath, "index.html"));
+    });
+  }
+
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`SpeakDay server listening on http://localhost:${PORT}`);
+  });
+}
+
+startServer();
