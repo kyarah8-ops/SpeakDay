@@ -30,6 +30,7 @@ import {
 } from "../types/learning";
 import { useAudioRecorder } from "../hooks/useAudioRecorder";
 import { playNativeEnglish } from "../utils/audioPlayer";
+import { evaluatePronunciationOffline } from "../utils/offlineEngine";
 
 interface ProgressViewProps {
   progress: ProgressState;
@@ -91,35 +92,24 @@ export function ProgressView({
       return;
     }
     const clip = await stopRecording();
-    if (!clip?.base64) {
+    if (!clip || clip.durationMs < 350) {
       setErrorMsg("Grabación demasiado corta. Intenta de nuevo.");
       return;
     }
     setIsEvaluating(true);
     try {
-      const res = await fetch("/api/evaluate-pronunciation", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          audioBase64: clip.base64,
-          mimeType: clip.mimeType,
-          targetPhrase: selectedDrill.practicePhrase,
-          phoneticGuide: `${selectedDrill.symbol} — ${selectedDrill.mouthGuideEs}`,
-          studentLevel: progress.activeLevel,
-        }),
+      const data = evaluatePronunciationOffline({
+        targetPhrase: selectedDrill.practicePhrase,
+        spokenTranscript: clip.transcript,
+        durationMs: clip.durationMs,
+        phoneticGuide: `${selectedDrill.symbol} — ${selectedDrill.mouthGuideEs}`,
       });
-      const data = (await res.json()) as PronunciationEvaluation & {
-        error?: string;
-      };
-      if (!res.ok || typeof data.accuracy !== "number") {
-        throw new Error(data.error || "No se pudo evaluar el ejercicio.");
-      }
       setDrillEval(data);
     } catch (err: unknown) {
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : "Error de conexión al evaluar sonido."
+          : "No se pudo evaluar el sonido en este momento."
       );
     } finally {
       setIsEvaluating(false);

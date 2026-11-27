@@ -21,6 +21,7 @@ import {
 } from "../types/learning";
 import { useAudioRecorder } from "../hooks/useAudioRecorder";
 import { playAudioUrl, playNativeEnglish } from "../utils/audioPlayer";
+import { evaluatePronunciationOffline } from "../utils/offlineEngine";
 import { MotivationCard } from "./MotivationCard";
 
 interface DailyPronunciationStudioProps {
@@ -176,7 +177,7 @@ export function DailyPronunciationStudio({
     }
 
     const clip = await stopRecording();
-    if (!clip || !clip.base64) {
+    if (!clip || clip.durationMs < 350) {
       setEvalError(
         "La grabación fue demasiado corta. Intenta hablar al menos 1 segundo."
       );
@@ -185,27 +186,12 @@ export function DailyPronunciationStudio({
 
     setIsEvaluating(true);
     try {
-      const response = await fetch("/api/evaluate-pronunciation", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          audioBase64: clip.base64,
-          mimeType: clip.mimeType,
-          targetPhrase: currentPhrase.english,
-          phoneticGuide: `${currentPhrase.ipa} — ${currentPhrase.linkingTipEs}`,
-          studentLevel: milestone.level,
-        }),
+      const data = evaluatePronunciationOffline({
+        targetPhrase: currentPhrase.english,
+        spokenTranscript: clip.transcript,
+        durationMs: clip.durationMs,
+        phoneticGuide: `${currentPhrase.ipa} — ${currentPhrase.linkingTipEs}`,
       });
-
-      const data = (await response.json()) as PronunciationEvaluation & {
-        error?: string;
-      };
-
-      if (!response.ok || typeof data.accuracy !== "number") {
-        throw new Error(
-          data.error || "No se pudo analizar la pronunciación en este momento."
-        );
-      }
 
       setEvaluations((prev) => ({ ...prev, [currentPhrase.id]: data }));
       onPhraseEvaluated(currentPhrase.id, data.accuracy);
@@ -223,7 +209,7 @@ export function DailyPronunciationStudio({
       setEvalError(
         err instanceof Error
           ? err.message
-          : "Error de conexión al evaluar tu pronunciación."
+          : "No se pudo analizar la pronunciación en este momento."
       );
     } finally {
       setIsEvaluating(false);

@@ -17,6 +17,7 @@ import {
 } from "../types/learning";
 import { useAudioRecorder } from "../hooks/useAudioRecorder";
 import { playNativeEnglish } from "../utils/audioPlayer";
+import { evaluateExamResponseOffline } from "../utils/offlineEngine";
 
 interface MonthlyExamRunnerProps {
   exam: MonthlyExamConfig;
@@ -88,38 +89,25 @@ export function MonthlyExamRunner({
   };
 
   const evaluatePractical = async (payload: {
-    audioBase64?: string;
-    mimeType?: string;
+    spokenTranscript?: string;
+    durationMs?: number;
     userText?: string;
   }) => {
     setErrorMsg(null);
     setIsGradingPractical(true);
     try {
-      const res = await fetch("/api/evaluate-exam-response", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          month: exam.month,
-          level: exam.level,
-          situationEs: exam.practicalPrompt.situationEs,
-          targetMeaningEs: exam.practicalPrompt.targetMeaningEs,
-          sampleAnswerEn: exam.practicalPrompt.sampleAnswerEn,
-          ...payload,
-        }),
+      const data = evaluateExamResponseOffline({
+        sampleAnswerEn: exam.practicalPrompt.sampleAnswerEn,
+        userText: payload.userText,
+        spokenTranscript: payload.spokenTranscript,
+        durationMs: payload.durationMs,
       });
-
-      const data = (await res.json()) as PracticalEvalResult & {
-        error?: string;
-      };
-      if (!res.ok || typeof data.score !== "number") {
-        throw new Error(data.error || "No se pudo calificar esta respuesta.");
-      }
       setPracticalEval(data);
     } catch (err: unknown) {
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : "Error de conexión al evaluar tu respuesta práctica."
+          : "No se pudo calificar esta respuesta."
       );
     } finally {
       setIsGradingPractical(false);
@@ -134,13 +122,13 @@ export function MonthlyExamRunner({
       return;
     }
     const clip = await stopRecording();
-    if (!clip?.base64) {
+    if (!clip || clip.durationMs < 350) {
       setErrorMsg("Grabación muy corta. Habla al menos 1 segundo.");
       return;
     }
     await evaluatePractical({
-      audioBase64: clip.base64,
-      mimeType: clip.mimeType,
+      spokenTranscript: clip.transcript,
+      durationMs: clip.durationMs,
     });
   };
 

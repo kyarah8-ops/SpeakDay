@@ -6,8 +6,8 @@ import {
   Check,
   Ear,
   Layers,
+  Plus,
   Search,
-  Sparkles,
   Trash2,
   Volume2,
 } from "lucide-react";
@@ -22,6 +22,10 @@ import {
   PhrasalVerbItem,
 } from "../types/learning";
 import { playNativeEnglish } from "../utils/audioPlayer";
+import {
+  buildUnifiedOfflineDictionary,
+  stripAccents,
+} from "../utils/offlineEngine";
 
 interface DictionaryViewProps {
   masteredPhrasalIds: string[];
@@ -60,10 +64,13 @@ export function DictionaryView({
   const [levelFilter, setLevelFilter] = useState<"Todos" | CefrLevel>("Todos");
   const [onlyPending, setOnlyPending] = useState(false);
 
-  // Dictionary search & AI lookup
+  // Offline dictionary search & personal custom word creator
   const [dictQuery, setDictQuery] = useState("");
-  const [aiResult, setAiResult] = useState<DictionaryEntry | null>(null);
-  const [isLookingUp, setIsLookingUp] = useState(false);
+  const [onlySavedDict, setOnlySavedDict] = useState(false);
+  const [showAddWord, setShowAddWord] = useState(false);
+  const [customEn, setCustomEn] = useState("");
+  const [customEs, setCustomEs] = useState("");
+  const [customExample, setCustomExample] = useState("");
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [playingText, setPlayingText] = useState<string | null>(null);
 
@@ -73,6 +80,7 @@ export function DictionaryView({
       text,
       speed,
       voice: "Kore",
+      lang: "en",
       onStart: () => setPlayingText(text),
       onEnd: () => setPlayingText(null),
       onError: (msg) => setLookupError(msg),
@@ -80,7 +88,7 @@ export function DictionaryView({
   };
 
   const filteredPhrasals = useMemo(() => {
-    const q = phrasalSearch.trim().toLowerCase();
+    const q = stripAccents(phrasalSearch.trim().toLowerCase());
     return COMMON_PHRASAL_VERBS.filter((pv) => {
       if (categoryFilter !== "Todos" && pv.category !== categoryFilter) {
         return false;
@@ -93,10 +101,10 @@ export function DictionaryView({
       }
       if (!q) return true;
       return (
-        pv.verb.toLowerCase().includes(q) ||
-        pv.meaningEs.toLowerCase().includes(q) ||
-        pv.exampleEn.toLowerCase().includes(q) ||
-        pv.exampleEs.toLowerCase().includes(q)
+        stripAccents(pv.verb.toLowerCase()).includes(q) ||
+        stripAccents(pv.meaningEs.toLowerCase()).includes(q) ||
+        stripAccents(pv.exampleEn.toLowerCase()).includes(q) ||
+        stripAccents(pv.exampleEs.toLowerCase()).includes(q)
       );
     });
   }, [
@@ -107,61 +115,59 @@ export function DictionaryView({
     masteredPhrasalIds,
   ]);
 
-  // Combine saved entries + curated entries + phrasal verbs converted for local instant dictionary matches
-  const allLocalDictionary = useMemo(() => {
-    const mergedMap = new Map<string, DictionaryEntry>();
-    for (const saved of savedDictionaryEntries) {
-      mergedMap.set(saved.headwordEn.toLowerCase(), {
-        ...saved,
-        isUserSaved: true,
-      });
-    }
-    for (const curated of CURATED_DICTIONARY) {
-      const key = curated.headwordEn.toLowerCase();
-      if (!mergedMap.has(key)) {
-        mergedMap.set(key, curated);
-      }
-    }
-    return Array.from(mergedMap.values());
-  }, [savedDictionaryEntries]);
+  // Unified offline index: saved notebook + expanded curated dictionary + 35 phrasal verbs + curriculum phrases
+  const allLocalDictionary = useMemo(
+    () => buildUnifiedOfflineDictionary(CURATED_DICTIONARY, savedDictionaryEntries),
+    [savedDictionaryEntries]
+  );
 
   const filteredDictionary = useMemo(() => {
-    const q = dictQuery.trim().toLowerCase();
-    if (!q) return allLocalDictionary;
-    return allLocalDictionary.filter(
-      (entry) =>
-        entry.headwordEn.toLowerCase().includes(q) ||
-        entry.translationsEs.some((t) => t.toLowerCase().includes(q)) ||
-        entry.usageNoteEs.toLowerCase().includes(q)
-    );
-  }, [dictQuery, allLocalDictionary]);
-
-  const handleDictionaryLookup = async (e: FormEvent) => {
-    e.preventDefault();
-    const clean = dictQuery.trim();
-    if (!clean) return;
-    setLookupError(null);
-    setIsLookingUp(true);
-    try {
-      const res = await fetch("/api/dictionary", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: clean }),
-      });
-      const data = (await res.json()) as DictionaryEntry & { error?: string };
-      if (!res.ok || !data.headwordEn) {
-        throw new Error(data.error || "No se encontró esa entrada.");
+    const q = stripAccents(dictQuery.trim().toLowerCase());
+    return allLocalDictionary.filter((entry) => {
+      if (onlySavedDict && !entry.isUserSaved) {
+        return false;
       }
-      setAiResult(data);
-    } catch (err: unknown) {
-      setLookupError(
-        err instanceof Error
-          ? err.message
-          : "No se pudo consultar el diccionario en línea."
+      if (!q) return true;
+      return (
+        stripAccents(entry.headwordEn.toLowerCase()).includes(q) ||
+        entry.translationsEs.some((t) =>
+          stripAccents(t.toLowerCase()).includes(q)
+        ) ||
+        stripAccents(entry.usageNoteEs.toLowerCase()).includes(q) ||
+        entry.examples.some(
+          (ex) =>
+            stripAccents(ex.en.toLowerCase()).includes(q) ||
+            stripAccents(ex.es.toLowerCase()).includes(q)
+        )
       );
-    } finally {
-      setIsLookingUp(false);
-    }
+    });
+  }, [dictQuery, allLocalDictionary, onlySavedDict]);
+
+  const handleAddCustomWord = (e: FormEvent) => {
+    e.preventDefault();
+    const en = customEn.trim();
+    const es = customEs.trim();
+    if (!en || !es) return;
+
+    const newEntry: DictionaryEntry = {
+      id: `custom-${Date.now()}`,
+      headwordEn: en,
+      partOfSpeech: "nota personal",
+      ipa: "Voz del dispositivo lista",
+      spanishApprox: "Escucha el botón de audio",
+      translationsEs: [es],
+      usageNoteEs: "Guardada en tu cuaderno personal sin conexión.",
+      examples: customExample.trim()
+        ? [{ en: customExample.trim(), es }]
+        : [],
+      isUserSaved: true,
+    };
+    onSaveDictionaryEntry(newEntry);
+    setCustomEn("");
+    setCustomEs("");
+    setCustomExample("");
+    setShowAddWord(false);
+    setDictQuery(en);
   };
 
   const isSavedEntry = (headwordEn: string) =>
@@ -555,62 +561,101 @@ export function DictionaryView({
         </div>
       ) : (
         <div className="space-y-6">
-          {/* Search + Live AI Dictionary Lookup */}
-          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-            <div className="space-y-1">
-              <h2 className="font-display text-base font-semibold text-slate-900">
-                Busca cualquier palabra o expresión (inglés o español)
-              </h2>
-              <p className="text-xs text-slate-500">
-                Filtra al instante en tu diccionario base o pulsa «Consultar en
-                diccionario» para buscar cualquier palabra nueva con audio
-                nativo y alertas de falsos amigos.
-              </p>
+          {/* 100% Offline Instant Dictionary Search + Custom Word Saver */}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <h2 className="font-display text-base font-semibold text-slate-900">
+                  Diccionario bilingüe integrado sin internet ({allLocalDictionary.length} entradas)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Busca al instante en inglés o español entre palabras clave,
+                  falsos amigos, phrasal verbs y frases del plan de 6 meses, o
+                  agrega tus propias palabras al cuaderno.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowAddWord((v) => !v)}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{showAddWord ? "Cerrar formulario" : "Añadir palabra propia"}</span>
+              </button>
             </div>
 
-            <form
-              onSubmit={handleDictionaryLookup}
-              className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
-            >
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
               <div className="relative flex-1">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={dictQuery}
                   onChange={(e) => setDictQuery(e.target.value)}
-                  placeholder="Ej.: schedule, madrugar, actually, put off, presupuesto..."
+                  placeholder="Ej.: schedule, recibo, actually, put off, presupuesto, cita..."
                   className="w-full h-11 pl-10 pr-4 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0284C7] focus:bg-white"
                 />
               </div>
 
-              <button
-                type="submit"
-                disabled={isLookingUp || !dictQuery.trim()}
-                className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-50 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Sparkles className="w-4 h-4" />
-                <span>
-                  {isLookingUp ? "Buscando..." : "Consultar en diccionario"}
-                </span>
-              </button>
-            </form>
-          </div>
-
-          {aiResult && (
-            <div className="space-y-2">
-              <p className="text-xs font-semibold text-[#0369A1]">
-                Resultado consultado
-              </p>
-              {renderDictionaryCard(aiResult, true)}
+              <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none whitespace-nowrap">
+                <input
+                  type="checkbox"
+                  checked={onlySavedDict}
+                  onChange={(e) => setOnlySavedDict(e.target.checked)}
+                  className="rounded border-slate-300 text-[#0284C7] focus:ring-[#0284C7]"
+                />
+                <span>Solo mi cuaderno ({savedDictionaryEntries.length})</span>
+              </label>
             </div>
-          )}
+
+            {showAddWord && (
+              <form
+                onSubmit={handleAddCustomWord}
+                className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+              >
+                <input
+                  type="text"
+                  value={customEn}
+                  onChange={(e) => setCustomEn(e.target.value)}
+                  placeholder="Palabra o frase en inglés *"
+                  required
+                  className="h-10 px-3 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0284C7]"
+                />
+                <input
+                  type="text"
+                  value={customEs}
+                  onChange={(e) => setCustomEs(e.target.value)}
+                  placeholder="Significado en español *"
+                  required
+                  className="h-10 px-3 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0284C7]"
+                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={customExample}
+                    onChange={(e) => setCustomExample(e.target.value)}
+                    placeholder="Ejemplo en inglés (opcional)"
+                    className="flex-1 h-10 px-3 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0284C7]"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 h-10 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    Guardar
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
 
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-lg font-semibold text-slate-900">
                 {dictQuery.trim()
-                  ? `Coincidencias guardadas (${filteredDictionary.length})`
-                  : `Diccionario esencial y falsos amigos (${allLocalDictionary.length})`}
+                  ? `Resultados encontrados (${filteredDictionary.length})`
+                  : onlySavedDict
+                  ? `Tu cuaderno personal (${filteredDictionary.length})`
+                  : `Diccionario integrado y falsos amigos (${filteredDictionary.length})`}
               </h2>
               <span className="font-mono text-xs text-slate-500 tabular-nums">
                 {savedDictionaryEntries.length} guardadas en cuaderno
@@ -618,12 +663,23 @@ export function DictionaryView({
             </div>
 
             {filteredDictionary.length === 0 ? (
-              <div className="bg-white border border-slate-200 rounded-xl p-6 text-center space-y-2">
+              <div className="bg-white border border-slate-200 rounded-xl p-6 text-center space-y-3">
                 <p className="text-sm text-slate-700">
-                  No está en tu lista local todavía. Pulsa{" "}
-                  <strong>Consultar en diccionario</strong> arriba para buscar “
-                  {dictQuery}” al instante.
+                  No encontramos “{dictQuery}” en el diccionario integrado. Puedes
+                  añadirla tú mismo a tu cuaderno personal para escucharla y
+                  repasarla siempre sin conexión.
                 </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomEn(dictQuery.trim());
+                    setShowAddWord(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Guardar “{dictQuery.trim()}” en mi cuaderno</span>
+                </button>
               </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

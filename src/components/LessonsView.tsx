@@ -27,6 +27,7 @@ import {
 } from "../types/learning";
 import { useAudioRecorder } from "../hooks/useAudioRecorder";
 import { playNativeEnglish } from "../utils/audioPlayer";
+import { evaluatePronunciationOffline } from "../utils/offlineEngine";
 import { MonthlyExamRunner } from "./MonthlyExamRunner";
 
 interface LessonsViewProps {
@@ -174,30 +175,19 @@ export function LessonsView({
       }
 
       const clip = await stopRecording();
-      if (!clip?.base64) {
+      if (!clip || clip.durationMs < 350) {
         setErrorMsg("La grabación fue muy corta. Inténtalo de nuevo.");
         return;
       }
 
       setIsEvaluating(true);
       try {
-        const res = await fetch("/api/evaluate-pronunciation", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            audioBase64: clip.base64,
-            mimeType: clip.mimeType,
-            targetPhrase: phrase.english,
-            phoneticGuide: phrase.ipa,
-            studentLevel: activeLesson.level,
-          }),
+        const data = evaluatePronunciationOffline({
+          targetPhrase: phrase.english,
+          spokenTranscript: clip.transcript,
+          durationMs: clip.durationMs,
+          phoneticGuide: phrase.ipa,
         });
-        const data = (await res.json()) as PronunciationEvaluation & {
-          error?: string;
-        };
-        if (!res.ok || typeof data.accuracy !== "number") {
-          throw new Error(data.error || "Error al evaluar pronunciación.");
-        }
         setEvalResult(data);
         onPhraseEvaluated(phrase.id, data.accuracy);
       } catch (err: unknown) {

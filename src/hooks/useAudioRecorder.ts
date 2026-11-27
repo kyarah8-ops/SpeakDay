@@ -5,11 +5,56 @@ export interface RecordedClip {
   mimeType: string;
   objectUrl: string;
   durationMs: number;
+  transcript: string;
 }
 
 export interface StartRecordingOptions {
   autoStopOnSilence?: boolean;
+  lang?: "en-US" | "es-ES";
   onAutoClip?: (clip: RecordedClip) => void;
+}
+
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+  confidence: number;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  length: number;
+  [index: number]: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: SpeechRecognitionResultLike;
+  };
+}
+
+interface SpeechRecognitionInstanceLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionInstanceLike;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
 const BAR_COUNT = 18;
@@ -18,10 +63,14 @@ export function useAudioRecorder() {
   const [isRecording, setIsRecording] = useState(false);
   const [levels, setLevels] = useState<number[]>(() => Array(BAR_COUNT).fill(0.12));
   const [elapsedMs, setElapsedMs] = useState(0);
+  const [liveTranscript, setLiveTranscript] = useState("");
   const [micError, setMicError] = useState<string | null>(null);
   const [lastClip, setLastClip] = useState<RecordedClip | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
+  const finalTranscriptRef = useRef<string>("");
+  const interimTranscriptRef = useRef<string>("");
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -31,7 +80,25 @@ export function useAudioRecorder() {
   const resolveStopRef = useRef<((clip: RecordedClip | null) => void) | null>(null);
   const autoCallbackRef = useRef<((clip: RecordedClip) => void) | null>(null);
 
+  const speechSupported = Boolean(getSpeechRecognitionCtor());
+
+  const stopRecognition = useCallback(() => {
+    const rec = recognitionRef.current;
+    if (rec) {
+      recognitionRef.current = null;
+      try {
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.onend = null;
+        rec.stop();
+      } catch {
+        // Ignore already-stopped recognition
+      }
+    }
+  }, []);
+
   const cleanupStreams = useCallback(() => {
+    stopRecognition();
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -49,7 +116,7 @@ export function useAudioRecorder() {
       audioCtxRef.current = null;
     }
     setLevels(Array(BAR_COUNT).fill(0.12));
-  }, []);
+  }, [stopRecognition]);
 
   useEffect(() => {
     return () => {
@@ -63,6 +130,9 @@ export function useAudioRecorder() {
   const startRecording = useCallback(
     async (options?: StartRecordingOptions) => {
       setMicError(null);
+      setLiveTranscript("");
+      finalTranscriptRef.current = "";
+      interimTranscriptRef.current = "";
       autoCallbackRef.current = options?.onAutoClip ?? null;
 
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -81,6 +151,42 @@ export function useAudioRecorder() {
           },
         });
         streamRef.current = stream;
+
+        // Start built-in browser speech recognition alongside local audio recording
+        const RecognitionCtor = getSpeechRecognitionCtor();
+        if (RecognitionCtor) {
+          try {
+            const recognition = new RecognitionCtor();
+            recognition.lang = options?.lang ?? "en-US";
+            recognition.continuous = true;
+            recognition.interimResults = true;
+            recognition.maxAlternatives = 1;
+            recognition.onresult = (ev: SpeechRecognitionEventLike) => {
+              let finals = "";
+              let interims = "";
+              for (let i = 0; i < ev.results.length; i++) {
+                const res = ev.results[i];
+                const text = res[0]?.transcript ?? "";
+                if (res.isFinal) {
+                  finals += `${text} `;
+                } else {
+                  interims += `${text} `;
+                }
+              }
+              finalTranscriptRef.current = finals.trim();
+              interimTranscriptRef.current = interims.trim();
+              const combined = `${finals} ${interims}`.trim();
+              setLiveTranscript(combined);
+            };
+            recognition.onerror = () => {
+              // Silent fallback: local recording still works offline
+            };
+            recognition.start();
+            recognitionRef.current = recognition;
+          } catch {
+            // Device/offline mode may not support speech recognition; local recording still succeeds
+          }
+        }
 
         const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
           ? "audio/webm;codecs=opus"
@@ -105,6 +211,9 @@ export function useAudioRecorder() {
           const finalMime = recorder.mimeType || mimeType || "audio/webm";
           const blob = new Blob(chunksRef.current, { type: finalMime });
           const durationMs = Date.now() - startTimeRef.current;
+          const capturedTranscript = `${finalTranscriptRef.current} ${interimTranscriptRef.current}`
+            .replace(/\s+/g, " ")
+            .trim();
 
           const reader = new FileReader();
           reader.onloadend = () => {
@@ -120,6 +229,7 @@ export function useAudioRecorder() {
               mimeType: finalMime.split(";")[0],
               objectUrl,
               durationMs,
+              transcript: capturedTranscript,
             };
 
             setLastClip((prev) => {
@@ -181,6 +291,7 @@ export function useAudioRecorder() {
               autoStopped = true;
               if (recorder.state !== "inactive") {
                 setIsRecording(false);
+                stopRecognition();
                 recorder.stop();
                 return;
               }
@@ -209,11 +320,12 @@ export function useAudioRecorder() {
         return false;
       }
     },
-    [cleanupStreams]
+    [cleanupStreams, stopRecognition]
   );
 
   const stopRecording = useCallback((): Promise<RecordedClip | null> => {
     autoCallbackRef.current = null;
+    stopRecognition();
     return new Promise((resolve) => {
       const rec = mediaRecorderRef.current;
       if (!rec || rec.state === "inactive") {
@@ -226,9 +338,10 @@ export function useAudioRecorder() {
       setIsRecording(false);
       rec.stop();
     });
-  }, [cleanupStreams]);
+  }, [cleanupStreams, stopRecognition]);
 
   const clearClip = useCallback(() => {
+    setLiveTranscript("");
     setLastClip((prev) => {
       if (prev?.objectUrl) URL.revokeObjectURL(prev.objectUrl);
       return null;
@@ -239,6 +352,8 @@ export function useAudioRecorder() {
     isRecording,
     levels,
     elapsedMs,
+    liveTranscript,
+    speechSupported,
     micError,
     lastClip,
     startRecording,

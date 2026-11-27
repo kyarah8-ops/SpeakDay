@@ -1,6 +1,6 @@
 {
   "name": "SpeakDay",
-  "description": "Aprende a hablar inglés de uso diario con lecciones cortas, interactivas y ejercicios de pronunciación guiada.",
+  "description": "Aprende a hablar inglés de uso diario 100% sin internet con clases guiadas, pronunciación, diccionario bilingüe y exámenes mensuales.",
   "requestFramePermissions": ["microphone"],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

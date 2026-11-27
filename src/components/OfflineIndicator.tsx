@@ -1,4 +1,4 @@
-import { WifiOff } from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
 
 interface OfflineIndicatorProps {
   isOnline: boolean;
@@ -13,13 +13,13 @@ export function OfflineIndicator({ isOnline }: OfflineIndicatorProps) {
     <div
       role="status"
       aria-live="polite"
-      className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-900"
+      className="bg-emerald-50 border-b border-emerald-200 px-4 py-2 text-xs text-emerald-950"
     >
       <div className="max-w-6xl mx-auto flex items-center justify-center gap-2 text-center">
-        <WifiOff className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
         <span>
-          Sin conexión a internet. Puedes repasar el plan de 6 meses y lecciones
-          guardadas; la voz y corrección en vivo requieren conexión.
+          Modo sin internet activo · Todas las clases, audios, phrasal verbs,
+          diccionario y exámenes funcionan 100% offline en tu dispositivo.
         </span>
       </div>
     </div>

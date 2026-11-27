@@ -119,7 +119,8 @@ export function MobileAppModal({
                 SpeakDay en tu celular
               </h2>
               <p className="text-xs text-slate-500">
-                Instala la app en Android o iPhone y compártela con evaluadores.
+                Instala la app en Android o iPhone y úsala 100% sin internet ni
+                claves API en cualquier lugar.
               </p>
             </div>
           </div>

@@ -13,6 +13,7 @@ import { CONVERSATION_SCENARIOS } from "../data/curriculum";
 import { ConversationScenario } from "../types/learning";
 import { useAudioRecorder } from "../hooks/useAudioRecorder";
 import { playNativeEnglish } from "../utils/audioPlayer";
+import { evaluateConversationTurnOffline } from "../utils/offlineEngine";
 
 interface TurnMessage {
   id: string;
@@ -80,44 +81,19 @@ export function ConversationView() {
   };
 
   const submitTurn = async (payload: {
-    audioBase64?: string;
-    mimeType?: string;
+    spokenTranscript?: string;
     userText?: string;
   }) => {
     setErrorMsg(null);
     setIsSending(true);
     try {
-      const historyForApi = messages.map((m) => ({
-        speaker: m.speaker,
-        text: m.textEn,
-      }));
-
-      const res = await fetch("/api/conversation-turn", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          scenarioTitle: scenario.titleEs,
-          partnerRole: scenario.partnerRole,
-          history: historyForApi,
-          ...payload,
-        }),
+      const userTurnCount = messages.filter((m) => m.speaker === "user").length;
+      const data = evaluateConversationTurnOffline({
+        scenarioId: scenario.id,
+        userTurnCount,
+        userText: payload.userText,
+        spokenTranscript: payload.spokenTranscript,
       });
-
-      const data = (await res.json()) as {
-        userTranscript?: string;
-        replyEn?: string;
-        replyEs?: string;
-        tipEs?: string;
-        naturalAlternativeEn?: string;
-        suggestedNextReplies?: string[];
-        error?: string;
-      };
-
-      if (!res.ok || !data.replyEn) {
-        throw new Error(
-          data.error || "No se pudo continuar la conversación en este momento."
-        );
-      }
 
       const partnerMsgId = `p-${Date.now()}`;
       const nextMessages: TurnMessage[] = [
@@ -125,7 +101,7 @@ export function ConversationView() {
         {
           id: `u-${Date.now()}`,
           speaker: "user",
-          textEn: data.userTranscript || payload.userText || "(Audio)",
+          textEn: data.userTranscript || payload.userText || "(Audio local)",
           tipEs: data.tipEs,
           alternativeEn: data.naturalAlternativeEn,
         },
@@ -143,11 +119,10 @@ export function ConversationView() {
       }
       setTextDraft("");
 
-      // Automatically play partner's natural English response
       handlePlayLine(partnerMsgId, data.replyEn);
     } catch (err: unknown) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Error de conexión al responder."
+        err instanceof Error ? err.message : "No se pudo procesar tu respuesta."
       );
     } finally {
       setIsSending(false);
@@ -162,11 +137,11 @@ export function ConversationView() {
       return;
     }
     const clip = await stopRecording();
-    if (!clip?.base64) {
+    if (!clip || clip.durationMs < 350) {
       setErrorMsg("No se captó suficiente audio. Intenta hablar un poco más fuerte.");
       return;
     }
-    await submitTurn({ audioBase64: clip.base64, mimeType: clip.mimeType });
+    await submitTurn({ spokenTranscript: clip.transcript });
   };
 
   const handleTextSubmit = async (e: FormEvent) => {

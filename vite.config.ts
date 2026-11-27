@@ -24,7 +24,7 @@ export default defineConfig(() => {
           name: 'SpeakDay — Inglés diario',
           short_name: 'SpeakDay',
           description:
-            'Aprende a hablar inglés de uso diario en 6 meses con profesora privada en vivo y práctica de pronunciación.',
+            'Aprende a hablar inglés de uso diario en 6 meses 100% sin internet con profesora guiada, pronunciación, diccionario y exámenes.',
           theme_color: '#0284C7',
           background_color: '#F8FAFC',
           display: 'standalone',
@@ -55,7 +55,13 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//],
+          additionalManifestEntries: [
+            {url: '/src/assets/images/teacher_portrait_1795775847879.jpg', revision: 'v1'},
+            {url: '/src/assets/images/scene_coffee_shop_1795774709980.jpg', revision: 'v1'},
+            {url: '/src/assets/images/scene_office_chat_1795774710590.jpg', revision: 'v1'},
+            {url: '/src/assets/images/scene_city_travel_1795774711122.jpg', revision: 'v1'},
+            {url: '/src/assets/images/scene_grocery_errands_1795774711742.jpg', revision: 'v1'},
+          ],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

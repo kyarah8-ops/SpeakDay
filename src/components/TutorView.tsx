@@ -23,6 +23,10 @@ import {
 } from "../types/learning";
 import { RecordedClip, useAudioRecorder } from "../hooks/useAudioRecorder";
 import { playNativeEnglish, stopActiveAudio } from "../utils/audioPlayer";
+import {
+  evaluatePronunciationOffline,
+  evaluateTutorTurnOffline,
+} from "../utils/offlineEngine";
 import { ConversationView } from "./ConversationView";
 
 interface TutorViewProps {
@@ -122,8 +126,9 @@ export function TutorView({
 
   const sendTurnRef = useRef<
     (payload: {
-      audioBase64?: string;
-      mimeType?: string;
+      spokenTranscript?: string;
+      durationMs?: number;
+      evaluatedFromAudio?: boolean;
       userText?: string;
     }) => Promise<void>
   >(async () => {});
@@ -134,10 +139,11 @@ export function TutorView({
       autoStopOnSilence: true,
       onAutoClip: (clip: RecordedClip) => {
         if (!isMountedRef.current) return;
-        if (clip.base64 && clip.durationMs > 500) {
+        if (clip.durationMs > 500) {
           sendTurnRef.current({
-            audioBase64: clip.base64,
-            mimeType: clip.mimeType,
+            spokenTranscript: clip.transcript,
+            durationMs: clip.durationMs,
+            evaluatedFromAudio: true,
           });
         }
       },
@@ -183,8 +189,9 @@ export function TutorView({
 
   const sendTurn = useCallback(
     async (payload: {
-      audioBase64?: string;
-      mimeType?: string;
+      spokenTranscript?: string;
+      durationMs?: number;
+      evaluatedFromAudio?: boolean;
       userText?: string;
     }) => {
       setErrorMsg(null);
@@ -192,37 +199,21 @@ export function TutorView({
       setClassStarted(true);
 
       try {
-        const history = turns.flatMap((t) => [
-          { role: "student" as const, text: t.studentText },
-          {
-            role: "tutor" as const,
-            text: `${t.response.teacherSpokenScript} | Natural: ${t.response.translationCorrection.naturalEnglish}`,
-          },
-        ]);
-
-        const res = await fetch("/api/tutor-session", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            mode,
-            studentLevel: activeLevel,
-            history,
-            expectedPromptEn: currentPrompt.promptEn,
-            expectedPromptEs: currentPrompt.promptEs,
-            ...payload,
-          }),
+        const data = evaluateTutorTurnOffline({
+          month: activePlanMonth,
+          mode,
+          turnIndex: turns.length,
+          expectedPromptEn: currentPrompt.promptEn,
+          expectedPromptEs: currentPrompt.promptEs,
+          userText: payload.userText,
+          spokenTranscript: payload.spokenTranscript,
+          durationMs: payload.durationMs,
+          evaluatedFromAudio: Boolean(payload.evaluatedFromAudio),
         });
-
-        const data = (await res.json()) as TutorResponse & { error?: string };
-        if (!res.ok || !data.translationCorrection) {
-          throw new Error(
-            data.error || "No se pudo recibir respuesta de la profesora."
-          );
-        }
 
         const newTurn: ClassTurn = {
           id: `turn-${Date.now()}`,
-          studentText: data.userTranscript || payload.userText || "(Audio)",
+          studentText: data.userTranscript || payload.userText || "(Audio local)",
           response: data,
         };
 
@@ -246,21 +237,21 @@ export function TutorView({
         setErrorMsg(
           err instanceof Error
             ? err.message
-            : "Error de conexión durante la clase."
+            : "No se pudo procesar tu turno de clase."
         );
       } finally {
         setIsAnalyzing(false);
       }
     },
     [
-      activeLevel,
+      activePlanMonth,
       currentPrompt.promptEn,
       currentPrompt.promptEs,
       mode,
       onPhrasePracticeScore,
       onTutorTurnComplete,
       speakAsTeacher,
-      turns,
+      turns.length,
     ]
   );
 
@@ -290,10 +281,11 @@ export function TutorView({
           ? {
               autoStopOnSilence: true,
               onAutoClip: (clip) => {
-                if (clip.base64 && clip.durationMs > 450) {
+                if (clip.durationMs > 450) {
                   sendTurn({
-                    audioBase64: clip.base64,
-                    mimeType: clip.mimeType,
+                    spokenTranscript: clip.transcript,
+                    durationMs: clip.durationMs,
+                    evaluatedFromAudio: true,
                   });
                 }
               },
@@ -304,11 +296,15 @@ export function TutorView({
     }
 
     const clip = await mainRec.stopRecording();
-    if (!clip?.base64) {
+    if (!clip || clip.durationMs < 350) {
       setErrorMsg("El audio fue muy corto. Intenta hablar al menos 1 segundo.");
       return;
     }
-    await sendTurn({ audioBase64: clip.base64, mimeType: clip.mimeType });
+    await sendTurn({
+      spokenTranscript: clip.transcript,
+      durationMs: clip.durationMs,
+      evaluatedFromAudio: true,
+    });
   };
 
   const handleSubmitText = async (e: FormEvent) => {
@@ -317,7 +313,7 @@ export function TutorView({
     if (!clean || isAnalyzing) return;
     stopActiveAudio();
     setIsTeacherSpeaking(false);
-    await sendTurn({ userText: clean });
+    await sendTurn({ userText: clean, evaluatedFromAudio: false });
   };
 
   const handleRepeatPhraseCheck = async (turn: ClassTurn) => {
@@ -333,7 +329,7 @@ export function TutorView({
     }
 
     const clip = await repeatRec.stopRecording();
-    if (!clip?.base64) {
+    if (!clip || clip.durationMs < 350) {
       setPracticingTurnId(null);
       setErrorMsg("Grabación muy corta. Intenta repetir la frase completa.");
       return;
@@ -342,23 +338,12 @@ export function TutorView({
     setIsEvaluatingRepeat(true);
     try {
       const target = turn.response.translationCorrection.naturalEnglish;
-      const res = await fetch("/api/evaluate-pronunciation", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          audioBase64: clip.base64,
-          mimeType: clip.mimeType,
-          targetPhrase: target,
-          phoneticGuide: turn.response.pronunciationCorrection.phoneticIpa,
-          studentLevel: activeLevel,
-        }),
+      const evalData = evaluatePronunciationOffline({
+        targetPhrase: target,
+        spokenTranscript: clip.transcript,
+        durationMs: clip.durationMs,
+        phoneticGuide: turn.response.pronunciationCorrection.phoneticIpa,
       });
-      const evalData = (await res.json()) as PronunciationEvaluation & {
-        error?: string;
-      };
-      if (!res.ok || typeof evalData.accuracy !== "number") {
-        throw new Error(evalData.error || "No se pudo evaluar tu repetición.");
-      }
 
       setTurns((prev) =>
         prev.map((item) =>
