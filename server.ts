@@ -12,15 +12,23 @@ const __dirname = path.dirname(__filename);
 const app = express();
 app.use(express.json({ limit: "15mb" }));
 
-function getAIClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+function getSanitizedApiKey(): string {
+  const apiKey = (process.env.GEMINI_API_KEY ?? "")
+    .trim()
+    .replace(/^["']|["']$/g, "");
   if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
     throw new Error(
       "No se encontró la clave GEMINI_API_KEY. Verifica la configuración en Settings > Secrets."
     );
   }
+  return apiKey;
+}
+
+function getAIClient(apiVersion?: "v1beta" | "v1"): GoogleGenAI {
+  const apiKey = getSanitizedApiKey();
   return new GoogleGenAI({
     apiKey,
+    ...(apiVersion ? { apiVersion } : {}),
     httpOptions: {
       headers: {
         "User-Agent": "aistudio-build",
@@ -137,7 +145,7 @@ app.post("/api/tts", async (req, res) => {
       return;
     }
 
-    const ai = getAIClient();
+    const ai = getAIClient("v1beta");
     const styleInstruction =
       speed === "slow"
         ? "Clear, warm, slightly slower and well-articulated American English for a language learner"
@@ -172,8 +180,10 @@ app.post("/api/tts", async (req, res) => {
       ["gemini-3.8-flash-tts"]
     );
 
-    const base64Audio =
-      response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    const inlineAudio =
+      response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+    const base64Audio = inlineAudio?.data;
+    const mimeType = inlineAudio?.mimeType || "audio/wav";
 
     if (!base64Audio) {
       res.status(502).json({
@@ -188,7 +198,7 @@ app.post("/api/tts", async (req, res) => {
     }
     ttsCache.set(cacheKey, base64Audio);
 
-    res.json({ audioBase64: base64Audio, mimeType: "audio/wav", cached: false });
+    res.json({ audioBase64: base64Audio, mimeType, cached: false });
   } catch (err: unknown) {
     console.error("TTS error:", err);
     const { status, message } = formatGeminiError(
